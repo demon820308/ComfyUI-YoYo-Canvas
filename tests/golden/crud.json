@@ -1,0 +1,560 @@
+{
+  "recordedAt": "2026-12-07T09:07:46.322Z",
+  "steps": [
+    {
+      "name": "listProjects_empty",
+      "action": "listProjects",
+      "args": {},
+      "status": 200,
+      "response": {
+        "projects": []
+      }
+    },
+    {
+      "name": "createProject",
+      "action": "createProject",
+      "args": {
+        "name": "Golden项目"
+      },
+      "status": 200,
+      "response": {
+        "id": "62398451-7602-4855-84f7-3d21434051b6",
+        "workspaceDir": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451"
+      }
+    },
+    {
+      "name": "listProjects_one",
+      "action": "listProjects",
+      "args": {},
+      "status": 200,
+      "response": {
+        "projects": [
+          {
+            "id": "62398451-7602-4855-84f7-3d21434051b6",
+            "name": "Golden项目",
+            "nodeCount": 0,
+            "workspaceDir": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451",
+            "updatedAt": "2026-12-07T09:07:42.263Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "getProject_initial",
+      "action": "getProject",
+      "args": {
+        "id": "62398451-7602-4855-84f7-3d21434051b6"
+      },
+      "status": 200,
+      "response": {
+        "project": {
+          "id": "62398451-7602-4855-84f7-3d21434051b6",
+          "name": "Golden项目",
+          "workspaceDir": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451",
+          "viewport": {
+            "x": 0,
+            "y": 0,
+            "zoom": 1
+          }
+        },
+        "nodes": [],
+        "edges": []
+      }
+    },
+    {
+      "name": "addNode_text",
+      "action": "addNode",
+      "args": {
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+        "node": {
+          "id": "node-text-1",
+          "type": "text",
+          "title": "分镜提示词",
+          "x": 100,
+          "y": 120,
+          "width": 320,
+          "height": 220,
+          "content": "一只在星空下奔跑的橘猫",
+          "prompt": "一只在星空下奔跑的橘猫",
+          "status": "idle",
+          "hidden": false,
+          "groupId": null,
+          "color": null
+        }
+      },
+      "status": 200,
+      "response": {
+        "node": {
+          "id": "node-text-1",
+          "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+          "seq": 1,
+          "type": "text",
+          "title": "分镜提示词",
+          "x": 100,
+          "y": 120,
+          "width": 320,
+          "height": 220,
+          "content": "一只在星空下奔跑的橘猫",
+          "prompt": "一只在星空下奔跑的橘猫",
+          "status": "idle",
+          "hidden": false,
+          "groupId": null,
+          "color": null,
+          "freeResize": false,
+          "fontSize": null,
+          "genStatus": "idle",
+          "genError": null,
+          "genStartedAt": null,
+          "genRatio": null,
+          "genSize": null,
+          "genDuration": null,
+          "genKind": null,
+          "genMode": null,
+          "mediaBlobKey": null,
+          "mediaUrl": null,
+          "mimeType": null,
+          "filePath": null,
+          "posterBlobKey": null,
+          "posterUrl": null,
+          "proxyBlobKey": null,
+          "proxyUrl": null
+        }
+      }
+    },
+    {
+      "name": "addNode_image",
+      "action": "addNode",
+      "args": {
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+        "node": {
+          "id": "node-img-1",
+          "type": "image",
+          "title": "角色图",
+          "x": 420,
+          "y": 120,
+          "width": 320,
+          "height": 220,
+          "content": "",
+          "prompt": "赛博朋克少女",
+          "status": "idle",
+          "hidden": false,
+          "groupId": null,
+          "color": null
+        }
+      },
+      "status": 200,
+      "response": {
+        "node": {
+          "id": "node-img-1",
+          "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+          "seq": 2,
+          "type": "image",
+          "title": "角色图",
+          "x": 420,
+          "y": 120,
+          "width": 320,
+          "height": 220,
+          "content": "",
+          "prompt": "赛博朋克少女",
+          "status": "idle",
+          "hidden": false,
+          "groupId": null,
+          "color": null,
+          "freeResize": false,
+          "fontSize": null,
+          "genStatus": "idle",
+          "genError": null,
+          "genStartedAt": null,
+          "genRatio": null,
+          "genSize": null,
+          "genDuration": null,
+          "genKind": null,
+          "genMode": null,
+          "mediaBlobKey": null,
+          "mediaUrl": null,
+          "mimeType": null,
+          "filePath": null,
+          "posterBlobKey": null,
+          "posterUrl": null,
+          "proxyBlobKey": null,
+          "proxyUrl": null
+        }
+      }
+    },
+    {
+      "name": "saveGraph_with_edge",
+      "action": "saveGraph",
+      "args": {
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+        "nodes": [
+          {
+            "id": "node-text-1",
+            "type": "text",
+            "title": "分镜提示词",
+            "x": 110,
+            "y": 130,
+            "width": 320,
+            "height": 220,
+            "content": "一只在星空下奔跑的橘猫",
+            "prompt": "一只在星空下奔跑的橘猫",
+            "status": "idle",
+            "hidden": false,
+            "groupId": null,
+            "color": null
+          },
+          {
+            "id": "node-img-1",
+            "type": "image",
+            "title": "角色图",
+            "x": 450,
+            "y": 130,
+            "width": 320,
+            "height": 220,
+            "content": "",
+            "prompt": "赛博朋克少女",
+            "status": "idle",
+            "hidden": false,
+            "groupId": null,
+            "color": null
+          }
+        ],
+        "edges": [
+          {
+            "id": "edge-1",
+            "fromNodeId": "node-text-1",
+            "toNodeId": "node-img-1"
+          }
+        ],
+        "viewport": {
+          "x": 10,
+          "y": 20,
+          "zoom": 1.2
+        }
+      },
+      "status": 200,
+      "response": {
+        "ok": true,
+        "seqs": [
+          {
+            "id": "node-text-1",
+            "seq": 1
+          },
+          {
+            "id": "node-img-1",
+            "seq": 2
+          }
+        ]
+      }
+    },
+    {
+      "name": "uploadMedia_image",
+      "action": "uploadMedia",
+      "args": {
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+        "kind": "image",
+        "fileName": "sample.png",
+        "mimeType": "image/png",
+        "dataBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        "x": 780,
+        "y": 120,
+        "width": 320,
+        "height": 320
+      },
+      "status": 200,
+      "response": {
+        "node": {
+          "id": "779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+          "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+          "seq": 3,
+          "type": "image",
+          "title": "sample.png",
+          "x": 780,
+          "y": 120,
+          "width": 320,
+          "height": 320,
+          "content": "/blobs/media/62398451-7602-4855-84f7-3d21434051b6/779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+          "prompt": "",
+          "status": "success",
+          "hidden": false,
+          "groupId": null,
+          "color": null,
+          "freeResize": false,
+          "fontSize": null,
+          "genStatus": "idle",
+          "genError": null,
+          "genStartedAt": null,
+          "genRatio": "1:1",
+          "genSize": "1x1",
+          "genDuration": null,
+          "genKind": "image",
+          "genMode": null,
+          "mediaBlobKey": "media/62398451-7602-4855-84f7-3d21434051b6/779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+          "mediaUrl": "/blobs/media/62398451-7602-4855-84f7-3d21434051b6/779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+          "mimeType": "image/png",
+          "filePath": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451\\779b7e7a-b30a-4280-8a3b-97b52c2e0d51.png",
+          "posterBlobKey": null,
+          "posterUrl": null,
+          "proxyBlobKey": null,
+          "proxyUrl": null
+        },
+        "filePath": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451\\779b7e7a-b30a-4280-8a3b-97b52c2e0d51.png"
+      }
+    },
+    {
+      "name": "replaceNodeMedia_image",
+      "action": "replaceNodeMedia",
+      "args": {
+        "nodeId": "779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+        "fileName": "sample-v2.png",
+        "mimeType": "image/png",
+        "dataBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+      },
+      "status": 200,
+      "response": {
+        "node": {
+          "id": "779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+          "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+          "seq": 3,
+          "type": "image",
+          "title": "sample-v2.png",
+          "x": 780,
+          "y": 120,
+          "width": 320,
+          "height": 320,
+          "content": "/blobs/media/62398451-7602-4855-84f7-3d21434051b6/779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+          "prompt": "",
+          "status": "success",
+          "hidden": false,
+          "groupId": null,
+          "color": null,
+          "freeResize": false,
+          "fontSize": null,
+          "genStatus": "idle",
+          "genError": null,
+          "genStartedAt": null,
+          "genRatio": "1:1",
+          "genSize": "1x1",
+          "genDuration": null,
+          "genKind": "image",
+          "genMode": null,
+          "mediaBlobKey": "media/62398451-7602-4855-84f7-3d21434051b6/779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+          "mediaUrl": "/blobs/media/62398451-7602-4855-84f7-3d21434051b6/779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+          "mimeType": "image/png",
+          "filePath": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451\\779b7e7a-b30a-4280-8a3b-97b52c2e0d51.png",
+          "posterBlobKey": null,
+          "posterUrl": null,
+          "proxyBlobKey": null,
+          "proxyUrl": null
+        },
+        "filePath": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451\\779b7e7a-b30a-4280-8a3b-97b52c2e0d51.png"
+      }
+    },
+    {
+      "name": "addPrompt",
+      "action": "addPrompt",
+      "args": {
+        "title": "夜景模板",
+        "content": "霓虹灯光，电影质感"
+      },
+      "status": 200,
+      "response": {
+        "id": "476537bd-caa8-415d-8652-f27c9d598eee"
+      }
+    },
+    {
+      "name": "listPrompts",
+      "action": "listPrompts",
+      "args": {},
+      "status": 200,
+      "response": {
+        "prompts": [
+          {
+            "id": "476537bd-caa8-415d-8652-f27c9d598eee",
+            "title": "夜景模板",
+            "content": "霓虹灯光，电影质感"
+          }
+        ]
+      }
+    },
+    {
+      "name": "removePrompt",
+      "action": "removePrompt",
+      "args": {
+        "id": "476537bd-caa8-415d-8652-f27c9d598eee"
+      },
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "uploadAsset",
+      "action": "uploadAsset",
+      "args": {
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+        "kind": "image",
+        "fileName": "hero.png",
+        "mimeType": "image/png",
+        "dataBase64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+      },
+      "status": 200,
+      "response": {
+        "id": "d9730451-c6a2-4d55-b3bc-1704c4a1672d"
+      }
+    },
+    {
+      "name": "listAssets",
+      "action": "listAssets",
+      "args": {
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6"
+      },
+      "status": 200,
+      "response": {
+        "assets": [
+          {
+            "id": "d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+            "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+            "kind": "image",
+            "title": "hero.png",
+            "content": "",
+            "prompt": "",
+            "color": null,
+            "tags": [],
+            "sourceNodeId": null,
+            "mediaBlobKey": "assets/d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+            "mediaUrl": "/blobs/assets/d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+            "mimeType": "image/png",
+            "filePath": null,
+            "posterBlobKey": null,
+            "posterUrl": null
+          },
+          {
+            "id": "4e7fe9ed-d99b-480a-82ed-b818f7356cc9",
+            "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+            "kind": "image",
+            "title": "sample-v2.png",
+            "content": "",
+            "prompt": "",
+            "color": null,
+            "tags": [],
+            "sourceNodeId": "779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+            "mediaBlobKey": "media/62398451-7602-4855-84f7-3d21434051b6/779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+            "mediaUrl": "/blobs/media/62398451-7602-4855-84f7-3d21434051b6/779b7e7a-b30a-4280-8a3b-97b52c2e0d51",
+            "mimeType": "image/png",
+            "filePath": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451\\779b7e7a-b30a-4280-8a3b-97b52c2e0d51.png",
+            "posterBlobKey": null,
+            "posterUrl": null
+          }
+        ]
+      }
+    },
+    {
+      "name": "renameAsset",
+      "action": "renameAsset",
+      "args": {
+        "id": "d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+        "title": "主角立绘v2"
+      },
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "insertAssetToCanvas",
+      "action": "insertAssetToCanvas",
+      "args": {
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+        "assetId": "d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+        "x": 800,
+        "y": 200
+      },
+      "status": 200,
+      "response": {
+        "node": {
+          "id": "4d16a338-8022-453c-9213-54c45769f132",
+          "projectId": "62398451-7602-4855-84f7-3d21434051b6",
+          "seq": 4,
+          "type": "image",
+          "title": "主角立绘v2",
+          "x": 800,
+          "y": 200,
+          "width": 320,
+          "height": 339,
+          "content": "/blobs/assets/d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+          "prompt": "",
+          "status": "success",
+          "hidden": false,
+          "groupId": null,
+          "color": null,
+          "freeResize": false,
+          "fontSize": null,
+          "genStatus": "idle",
+          "genError": null,
+          "genStartedAt": null,
+          "genRatio": "1:1",
+          "genSize": "1x1",
+          "genDuration": null,
+          "genKind": "image",
+          "genMode": null,
+          "mediaBlobKey": "assets/d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+          "mediaUrl": "/blobs/assets/d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+          "mimeType": "image/png",
+          "filePath": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451\\4d16a338-8022-453c-9213-54c45769f132.png",
+          "posterBlobKey": null,
+          "posterUrl": null,
+          "proxyBlobKey": null,
+          "proxyUrl": null
+        },
+        "filePath": "C:\\Users\\demon\\AppData\\Local\\Temp\\yoyo-golden-1796634454684\\yoyo-canvas-projects\\Golden项目-62398451\\4d16a338-8022-453c-9213-54c45769f132.png"
+      }
+    },
+    {
+      "name": "removeAsset",
+      "action": "removeAsset",
+      "args": {
+        "id": "d9730451-c6a2-4d55-b3bc-1704c4a1672d",
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6"
+      },
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "renameProject",
+      "action": "renameProject",
+      "args": {
+        "id": "62398451-7602-4855-84f7-3d21434051b6",
+        "name": "Golden项目-重命名"
+      },
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    },
+    {
+      "name": "listGenerationRecords",
+      "action": "listGenerationRecords",
+      "args": {
+        "projectId": "62398451-7602-4855-84f7-3d21434051b6"
+      },
+      "status": 200,
+      "response": {
+        "records": []
+      }
+    },
+    {
+      "name": "deleteProject",
+      "action": "deleteProject",
+      "args": {
+        "id": "62398451-7602-4855-84f7-3d21434051b6"
+      },
+      "status": 200,
+      "response": {
+        "ok": true
+      }
+    }
+  ]
+}

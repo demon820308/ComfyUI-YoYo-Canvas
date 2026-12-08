@@ -1,0 +1,9 @@
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.venv/
+.DS_Store
+frontend/node_modules/
+input/
+output/

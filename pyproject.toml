@@ -1,0 +1,27 @@
+[project]
+name = "comfyui-yoyo-canvas"
+description = "Pure local infinite visual canvas plugin for ComfyUI (zero cloud/Muse dependencies) with workflow nodes and FFmpeg/Pillow media tools."
+version = "1.0.0"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "aiohttp>=3.9",
+    "httpx>=0.25",
+    "Pillow>=10.0",
+    "numpy>=1.24",
+]
+classifiers = ["Operating System :: OS Independent"]
+
+[project.urls]
+Repository = "https://github.com/demon820308/ComfyUI-YoYo-Canvas"
+Issues = "https://github.com/demon820308/ComfyUI-YoYo-Canvas/issues"
+
+[tool.comfy]
+PublisherId = "demon820308"
+DisplayName = "ComfyUI YoYo Canvas"
+Icon = ""
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib"
