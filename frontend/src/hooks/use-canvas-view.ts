@@ -188,14 +188,18 @@ export function useCanvasView(opts: {
   );
 
   const mergeSelectedVideos = useCallback(
-    (videos: CanvasNode[]) => {
+    (videos: CanvasNode[], trimSeamFrames = 0) => {
       const pid = projectIdRef.current;
       if (!pid || videos.length < 2) return;
-      showToast(`正在合并 ${videos.length} 段视频…`);
+      showToast(trimSeamFrames > 0 ? "正在去重帧拼接视频…" : `正在合并 ${videos.length} 段视频…`);
       void (async () => {
         try {
           await flushSave();
-          const res = await api.mergeVideos({ projectId: pid, nodeIds: videos.map((n) => n.id) });
+          const res = await api.mergeVideos({
+            projectId: pid,
+            nodeIds: videos.map((n) => n.id),
+            ...(trimSeamFrames > 0 ? { trimSeamFrames } : {}),
+          });
           if (res.status === "done") {
             showToast("视频合并完成，新视频已上板");
             void queryClient.invalidateQueries({ queryKey: ["assets"] });

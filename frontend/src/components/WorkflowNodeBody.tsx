@@ -4,10 +4,12 @@ import { api } from "../api";
 import { BASE } from "../base";
 import type { CanvasNode } from "../types";
 import {
+  buildRememberedResolutionValues,
   computeAutoBindings,
   computeResolutionPreview,
   formatNumericValue,
   formatPortDefault,
+  isResolutionRole,
   loadRememberedOutputs,
   loadWorkflowUsage,
   matchesPortKind,
@@ -16,6 +18,7 @@ import {
   portKeyOf,
   recordWorkflowUsage,
   resolveConnectedMediaSize,
+  saveRememberedResolutionPrefs,
   sortWorkflowsByUsage,
   workflowKindTag,
   type WorkflowNodeContent,
@@ -145,6 +148,7 @@ export function WorkflowNodeBody({
       wf.id,
       wf.outputs.map((o) => o.nodeId),
     );
+    const rememberedResolutionValues = buildRememberedResolutionValues(wf.ports);
     onPatchNode(node.id, {
       title: wf.name.split("/").pop() || wf.name,
       width: nextWidth,
@@ -152,7 +156,7 @@ export function WorkflowNodeBody({
       content: JSON.stringify({
         workflowId: wf.id,
         bindings,
-        values: {},
+        values: rememberedResolutionValues,
         ...(rememberedOutputs !== undefined ? { enabledOutputs: rememberedOutputs } : {}),
         lastPromptId: null,
       }),
@@ -522,6 +526,7 @@ export function WorkflowNodeBody({
                             compact
                             sourceSize={resolveConnectedMediaSize(inputs, cfg.bindings)}
                             onApply={(nextW, nextH) => {
+                              saveRememberedResolutionPrefs({ width: nextW, height: nextH });
                               saveCfg({
                                 ...cfg,
                                 values: { ...(cfg.values ?? {}), [wKey]: nextW, [hKey]: nextH },
@@ -559,6 +564,9 @@ export function WorkflowNodeBody({
                               <select
                                 value={cur}
                                 onChange={(e) => {
+                                  if (isResolutionRole(port.role)) {
+                                    saveRememberedResolutionPrefs({ [port.role]: e.target.value });
+                                  }
                                   const nextValues = { ...(cfg.values ?? {}), [pk]: e.target.value };
                                   saveCfg({ ...cfg, values: nextValues });
                                 }}
@@ -594,6 +602,12 @@ export function WorkflowNodeBody({
                               value={val !== undefined ? String(val) : ""}
                               placeholder={formatPortDefault(port)}
                               onChange={(e) => {
+                                if (isResolutionRole(port.role) && e.target.value.trim() !== "") {
+                                  const n = Number(e.target.value);
+                                  if (Number.isFinite(n)) {
+                                    saveRememberedResolutionPrefs({ [port.role]: e.target.value });
+                                  }
+                                }
                                 const nextValues = { ...(cfg.values ?? {}), [pk]: e.target.value };
                                 saveCfg({ ...cfg, values: nextValues });
                               }}

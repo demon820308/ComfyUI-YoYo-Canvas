@@ -96,6 +96,7 @@ export function NodeCard({
   generating,
   feedback,
   hasWorkflowOutput,
+  downstreamVideo,
   workflowSlotBadge,
   showMediaInfo,
   onLiveResize,
@@ -105,6 +106,7 @@ export function NodeCard({
   onGenerateNode,
   onStopNode,
   onRunToolNode,
+  onMergeRelayVideos,
 }: {
   node: CanvasNode;
   inputs: CanvasNode[];
@@ -120,6 +122,7 @@ export function NodeCard({
    * (run-feedback.tsx); undefined when the node never ran here. */
   feedback?: NodeRunFeedback;
   hasWorkflowOutput?: boolean;
+  downstreamVideo?: CanvasNode | null;
   workflowSlotBadge?: WorkflowSlotBadge;
   /** Appearance toggle: show the measured-size badge on media nodes. */
   showMediaInfo: boolean;
@@ -135,6 +138,7 @@ export function NodeCard({
   onStopNode: (node: CanvasNode) => void;
   /** Run a tool node from its on-card controls. */
   onRunToolNode: (node: CanvasNode, options?: ToolRunOptions) => void;
+  onMergeRelayVideos?: (videos: CanvasNode[]) => void;
 }) {
   const Icon = NODE_TYPE_ICON[node.type] ?? IconPlus;
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -233,8 +237,8 @@ export function NodeCard({
   }, [localVideoSrc]);
   const handlesVisible = selected || showHandles;
   const handleClass = (side: "left" | "right") =>
-    `absolute top-1/2 z-30 flex h-12 w-12 -translate-y-1/2 cursor-crosshair items-center justify-center transition-opacity duration-150 ${
-      side === "left" ? "-left-6" : "-right-6"
+    `absolute top-1/2 z-30 flex h-8 w-6 -translate-y-1/2 cursor-crosshair items-center justify-center transition-opacity duration-150 ${
+      side === "left" ? "-left-4" : "-right-4"
     } ${
       handlesVisible
         ? "pointer-events-auto opacity-100"
@@ -535,6 +539,14 @@ export function NodeCard({
           <div
             data-canvas-no-zoom
             data-text-scroll
+            onPointerDown={(e) => {
+              if (
+                e.target === e.currentTarget &&
+                e.clientX >= e.currentTarget.getBoundingClientRect().left + e.currentTarget.clientWidth
+              ) {
+                e.stopPropagation();
+              }
+            }}
             className="node-scroll h-full overflow-y-auto overflow-x-hidden whitespace-pre-wrap px-2.5 pb-2 text-[var(--text)]"
             style={{
               fontSize: node.fontSize ?? 12,
@@ -556,8 +568,10 @@ export function NodeCard({
             generating={generating}
             feedback={feedback}
             hasWorkflowOutput={hasWorkflowOutput}
+            downstreamVideo={downstreamVideo}
             onPatchNode={onPatchNode}
             onRun={onRunToolNode}
+            onMergeRelayVideos={onMergeRelayVideos}
           />
         ) : node.type === "workflow" ? (
           <WorkflowNodeBody

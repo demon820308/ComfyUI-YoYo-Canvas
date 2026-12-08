@@ -20,12 +20,12 @@ from typing import Any, AsyncGenerator
 
 import httpx
 
-from .config import DATA_DIR, get_active_profile, load_config, resolve_profile_by_ref
+from .config import DATA_DIR, get_active_profile, load_config, load_prompt_md, resolve_profile_by_ref
 from .llm_client import ToolCallChunk, stream_llm
 
 CANVAS_DB_PATH = Path(DATA_DIR) / "canvas_agent.db"
 
-CANVAS_SYSTEM_PROMPT = (
+_FALLBACK_CANVAS_SYSTEM_PROMPT = (
     "你是 YoYo 画布专属 AI 创作助手（YoYo Agent · 画布模式）。\n"
     "你的职责是协助用户在 YoYo 无限画布中进行视觉创作、看图反推提示词、编写/润色分镜提示词、"
     "挑选并配置本地 ComfyUI 工作流节点、串联图片/文本/视频节点，以及在用户允许时触发运行。\n"
@@ -35,6 +35,8 @@ CANVAS_SYSTEM_PROMPT = (
     "3. 除非用户明确要求运行，不要擅自调用 canvas_run_node。\n"
     "4. 可以使用 canvas_save_memory 记住用户在画布创作中的偏好（与 ComfyUI 底层编辑记忆独立）。"
 )
+
+CANVAS_SYSTEM_PROMPT = load_prompt_md("canvas_agent.md", _FALLBACK_CANVAS_SYSTEM_PROMPT)
 
 CANVAS_TOOL_SCHEMAS: list[dict[str, Any]] = [
     {
@@ -180,7 +182,7 @@ _DEFAULT_SIZES: dict[str, tuple[int, int, str]] = {
     "sticky-note": (240, 180, "便签"),
     "workflow": (360, 420, "Comfyui工作流"),
     "llm-prompt": (320, 230, "AI 提示词"),
-    "video-relay": (280, 180, "视频接力"),
+    "video-relay": (340, 370, "视频接力"),
     "video-frames": (260, 180, "视频抽帧"),
     "audio-extract": (260, 150, "提取音频"),
     "video-compose": (260, 160, "视频配乐"),

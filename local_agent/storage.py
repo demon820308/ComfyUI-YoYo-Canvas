@@ -92,11 +92,15 @@ class AgentStorage:
                     body TEXT NOT NULL,
                     body_hash TEXT NOT NULL,
                     always INTEGER NOT NULL DEFAULT 0,
+                    scope TEXT NOT NULL DEFAULT 'shared',
                     created_at TEXT NOT NULL,
                     updated_at TEXT NOT NULL
                 );
                 """
             )
+            cols = {row["name"] for row in conn.execute("PRAGMA table_info(skills)").fetchall()}
+            if "scope" not in cols:
+                conn.execute("ALTER TABLE skills ADD COLUMN scope TEXT NOT NULL DEFAULT 'shared'")
             # Clean up any orphaned 'streaming' rows left behind by a previous crash/restart
             conn.execute(
                 "UPDATE messages SET status = 'interrupted', pending_ask_json = NULL WHERE status = 'streaming'"
@@ -368,9 +372,21 @@ class AgentStorage:
     # ------------------------------------------------------------------
     # Skills
     # ------------------------------------------------------------------
-    def list_skills(self) -> list[dict[str, Any]]:
+    @staticmethod
+    def _normalize_scope(scope: str | None) -> str:
+        s = (scope or "").strip().lower()
+        return s if s in ("comfyui", "canvas", "shared") else "shared"
+
+    def list_skills(self, scope: str | None = None) -> list[dict[str, Any]]:
+        norm = (scope or "").strip().lower()
         with self._lock, self._connect() as conn:
-            rows = conn.execute("SELECT * FROM skills ORDER BY name ASC").fetchall()
+            if norm in ("comfyui", "canvas"):
+                rows = conn.execute(
+                    "SELECT * FROM skills WHERE scope IN (?, 'shared') ORDER BY name ASC",
+                    (norm,),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM skills ORDER BY name ASC").fetchall()
             return [
                 {
                     "id": r["id"],
@@ -379,18 +395,28 @@ class AgentStorage:
                     "body": r["body"],
                     "body_hash": r["body_hash"],
                     "always": bool(r["always"]),
+                    "scope": r["scope"] or "shared",
                     "created_at": r["created_at"],
                     "updated_at": r["updated_at"],
                 }
                 for r in rows
             ]
 
-    def upsert_skill(self, *, name: str, description: str, body: str, always: bool = False) -> dict[str, Any]:
+    def upsert_skill(
+        self,
+        *,
+        name: str,
+        description: str,
+        body: str,
+        always: bool = False,
+        scope: str = "shared",
+    ) -> dict[str, Any]:
         import hashlib
 
         clean_name = name.strip()
         if not clean_name:
             raise ValueError("skill name cannot be empty")
+        clean_scope = self._normalize_scope(scope)
         now = utc_now_iso()
         body_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()[:16]
         with self._lock, self._connect() as conn:
@@ -399,16 +425,16 @@ class AgentStorage:
                 sid = row["id"]
                 created_at = row["created_at"]
                 conn.execute(
-                    "UPDATE skills SET description = ?, body = ?, body_hash = ?, always = ?, updated_at = ? WHERE id = ?",
-                    (description, body, body_hash, int(bool(always)), now, sid),
+                    "UPDATE skills SET description = ?, body = ?, body_hash = ?, always = ?, scope = ?, updated_at = ? WHERE id = ?",
+                    (description, body, body_hash, int(bool(always)), clean_scope, now, sid),
                 )
             else:
                 sid = f"skill_{uuid.uuid4().hex[:10]}"
                 created_at = now
                 conn.execute(
-                    "INSERT INTO skills(id, name, description, body, body_hash, always, created_at, updated_at) "
-                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?)",
-                    (sid, clean_name, description, body, body_hash, int(bool(always)), created_at, now),
+                    "INSERT INTO skills(id, name, description, body, body_hash, always, scope, created_at, updated_at) "
+                    "VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (sid, clean_name, description, body, body_hash, int(bool(always)), clean_scope, created_at, now),
                 )
         return {
             "id": sid,
@@ -417,6 +443,7 @@ class AgentStorage:
             "body": body,
             "body_hash": body_hash,
             "always": bool(always),
+            "scope": clean_scope,
             "created_at": created_at,
             "updated_at": now,
         }
@@ -425,3 +452,71 @@ class AgentStorage:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM skills WHERE id = ? OR name = ?", (name_or_id, name_or_id))
             return cur.rowcount > 0
+
+    def seed_builtin_skills(self, skills_dir: str | None = None) -> int:
+        """Seed built-in SKILL.md files once per skill name without overwriting user edits/deletions."""
+        import re
+        from pathlib import Path
+
+        root = Path(skills_dir) if skills_dir else (Path(__file__).resolve().parent / "skills")
+        if not root.is_dir():
+            return 0
+
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT value_json FROM kv_store WHERE key = 'builtin_skills_seeded'").fetchone()
+            seeded_raw = json.loads(row["value_json"]) if row else []
+        seeded: set[str] = set(seeded_raw) if isinstance(seeded_raw, list) else set()
+        existing = {s["name"] for s in self.list_skills()}
+        added = 0
+
+        for md_file in sorted(root.rglob("SKILL.md")):
+            try:
+                raw = md_file.read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if not raw:
+                continue
+            name = md_file.parent.name
+            description = ""
+            scope = "shared"
+            always = False
+            body = raw
+            if raw.startswith("---"):
+                parts = raw.split("---", 2)
+                if len(parts) == 3:
+                    fm, body = parts[1], parts[2].strip()
+                    for line in fm.splitlines():
+                        if ":" not in line:
+                            continue
+                        k, _, v = line.partition(":")
+                        k = k.strip().lower()
+                        v = v.strip().strip('"').strip("'")
+                        if k == "name" and v:
+                            name = v
+                        elif k == "description" and v:
+                            description = v
+                        elif k == "scope" and v:
+                            scope = v
+                        elif k == "always":
+                            always = v.lower() in ("true", "1", "yes")
+            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-")[:64]
+            if not safe_name or safe_name in seeded:
+                continue
+            if safe_name not in existing:
+                self.upsert_skill(
+                    name=safe_name,
+                    description=description[:512],
+                    body=body,
+                    always=always,
+                    scope=scope,
+                )
+                added += 1
+            seeded.add(safe_name)
+
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO kv_store(key, value_json, updated_at) VALUES('builtin_skills_seeded', ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at",
+                (json.dumps(sorted(seeded), ensure_ascii=False), utc_now_iso()),
+            )
+        return added

@@ -209,7 +209,12 @@ def compose_video(
     return str(out_path)
 
 
-def merge_videos(inputs: list[str], output_dir: str, file_name: str) -> str:
+def merge_videos(
+    inputs: list[str],
+    output_dir: str,
+    file_name: str,
+    trim_seam_frames: int = 0,
+) -> str:
     if len(inputs) < 2:
         raise ValueError("至少需要 2 个视频才能合并")
     out_dir = Path(output_dir).resolve()
@@ -226,21 +231,28 @@ def merge_videos(inputs: list[str], output_dir: str, file_name: str) -> str:
     filters: list[str] = []
     concat_inputs: list[str] = []
     any_audio = any(probe_media_file(p).get("hasAudio") for p in inputs)
+    seam_trim = max(0, int(trim_seam_frames))
 
     for idx, p in enumerate(inputs):
         args.extend(["-i", p])
-        filters.append(
+        v_chain = (
             f"[{idx}:v]scale={w}:{h}:force_original_aspect_ratio=decrease,"
-            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24[v{idx}]"
+            f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24"
         )
+        if seam_trim > 0 and idx > 0:
+            v_chain += f",trim=start_frame={seam_trim},setpts=PTS-STARTPTS"
+        filters.append(f"{v_chain}[v{idx}]")
         if any_audio:
             has_a = probe_media_file(p).get("hasAudio")
             if has_a:
-                filters.append(
-                    f"[{idx}:a]aresample=44100,aformat=channel_layouts=stereo[a{idx}]"
-                )
+                a_chain = f"[{idx}:a]aresample=44100,aformat=channel_layouts=stereo"
+                if seam_trim > 0 and idx > 0:
+                    a_chain += f",atrim=start={seam_trim / 24.0:.4f},asetpts=PTS-STARTPTS"
+                filters.append(f"{a_chain}[a{idx}]")
             else:
                 dur = max(0.1, float(probe_media_file(p).get("duration") or 1.0))
+                if seam_trim > 0 and idx > 0:
+                    dur = max(0.05, dur - seam_trim / 24.0)
                 filters.append(
                     f"anullsrc=channel_layout=stereo:sample_rate=44100:d={dur:.3f}[a{idx}]"
                 )

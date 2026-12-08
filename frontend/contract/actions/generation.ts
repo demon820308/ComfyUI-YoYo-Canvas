@@ -35,6 +35,9 @@ export const GenerationActions = {
           firstOffsetSec: z.number().min(0).max(600).optional(),
           lastOffsetSec: z.number().min(0).max(600).optional(),
           loopAudio: z.boolean().optional(),
+          relayAction: z.enum(["ai-prompt"]).optional(),
+          h3Format: z.boolean().optional(),
+          noDialogue: z.boolean().optional(),
         })
         .optional(),
     }),
@@ -97,6 +100,16 @@ export const GenerationActions = {
           genSize: z.string().nullable(),
           genDuration: z.number().nullable(),
           genError: z.string().nullable(),
+          progress: z
+            .object({
+              state: z.string(),
+              value: z.number(),
+              max: z.number(),
+              percent: z.number(),
+              node: z.string().nullable(),
+            })
+            .nullable()
+            .optional(),
         }),
       ),
     }),

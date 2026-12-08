@@ -58,6 +58,7 @@ export function CanvasStage(props: {
   groupSelection: () => void;
   ungroupSelection: () => void;
   onMergeVideos: () => void;
+  onMergeRelayVideos?: (videos: CanvasNode[]) => void;
   onExportVideos: () => void;
 }) {
   const {
@@ -105,6 +106,7 @@ export function CanvasStage(props: {
     groupSelection,
     ungroupSelection,
     onMergeVideos,
+    onMergeRelayVideos,
     onExportVideos,
   } = props;
 
@@ -205,10 +207,22 @@ export function CanvasStage(props: {
         </svg>
         {(() => {
           const relayToWorkflowIds = new Set<string>();
+          const relayDownstreamVideoById = new Map<string, CanvasNode>();
           for (const rn of renderNodes) {
             if (rn.type !== "workflow") continue;
             for (const inp of inputsByNodeId.get(rn.id) ?? NO_INPUTS) {
               if (inp.type === "video-relay") relayToWorkflowIds.add(inp.id);
+            }
+          }
+          for (const vn of renderNodes) {
+            if (vn.type !== "video" || !(vn.mediaUrl || vn.mediaBlobKey || vn.filePath)) continue;
+            for (const wfInp of inputsByNodeId.get(vn.id) ?? NO_INPUTS) {
+              if (wfInp.type !== "workflow") continue;
+              for (const relayInp of inputsByNodeId.get(wfInp.id) ?? NO_INPUTS) {
+                if (relayInp.type === "video-relay" && !relayDownstreamVideoById.has(relayInp.id)) {
+                  relayDownstreamVideoById.set(relayInp.id, vn);
+                }
+              }
             }
           }
           return renderNodes.map((node) => (
@@ -224,6 +238,7 @@ export function CanvasStage(props: {
               generating={directGenId === node.id}
               feedback={runFeedback[node.id]}
               hasWorkflowOutput={relayToWorkflowIds.has(node.id)}
+              downstreamVideo={relayDownstreamVideoById.get(node.id) ?? null}
               workflowSlotBadge={imageSlotBadges.get(node.id)}
               showMediaInfo={showMediaInfo}
               onLiveResize={handleLiveResize}
@@ -233,6 +248,7 @@ export function CanvasStage(props: {
               onGenerateNode={runGeneration}
               onStopNode={stopGeneration}
               onRunToolNode={runTool}
+              onMergeRelayVideos={onMergeRelayVideos}
             />
           ));
         })()}

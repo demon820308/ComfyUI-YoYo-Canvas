@@ -317,7 +317,9 @@ const runTool = useCallback(
           ? "compose"
           : node.type === "video-relay"
             ? "relay"
-            : "extract";
+            : node.type === "llm-prompt"
+              ? "llm"
+              : "extract";
     beginRunFeedback(node.id, runKey);
     setGenBusyId(node.id);
     try {
@@ -328,7 +330,11 @@ const runTool = useCallback(
         options,
       });
       if (res.status === "done") {
-        showToast("工具运行完成，结果节点已上板");
+        showToast(
+          node.type === "video-relay"
+            ? "AI 续写已填入视频接力"
+            : "工具运行完成，结果节点已上板",
+        );
         settleRunFeedback(node.id, "done");
         void queryClient.invalidateQueries({ queryKey: ["assets"] });
       } else if (res.status === "working") {
@@ -411,7 +417,7 @@ const stopGeneration = useCallback(
 const queueQ = useQuery({
   queryKey: ["generation-requests"],
   queryFn: () => api.listGenerationRequests({}),
-  refetchInterval: queueOpen ? 4000 : 15000,
+  refetchInterval: queueOpen ? 2000 : 15000,
 });
 // The drawer's 记录 tab: the current project's persistent generation
 // history. Only fetched while the drawer is open — the queue query

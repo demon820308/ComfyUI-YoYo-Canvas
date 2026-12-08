@@ -251,6 +251,7 @@ export function CanvasAgentDrawer({
   const [cfgBusy, setCfgBusy] = useState(false);
   const [cfgNotice, setCfgNotice] = useState<string | null>(null);
   const [githubUrl, setGithubUrl] = useState("");
+  const [localSkillPath, setLocalSkillPath] = useState("");
   const [newSkillName, setNewSkillName] = useState("");
   const [newSkillDesc, setNewSkillDesc] = useState("");
   const [newSkillBody, setNewSkillBody] = useState("");
@@ -282,7 +283,7 @@ export function CanvasAgentDrawer({
   const { data: skills = [], refetch: refetchSkills } = useQuery({
     queryKey: ["local-agent-skills"],
     queryFn: async () => {
-      const r = await fetch("/agent/skills");
+      const r = await fetch("/agent/skills?scope=canvas");
       if (!r.ok) return [] as SkillItem[];
       const d = (await r.json()) as { skills?: SkillItem[] };
       return Array.isArray(d.skills) ? d.skills : [];
@@ -1211,6 +1212,42 @@ export function CanvasAgentDrawer({
                     className="shrink-0 rounded-md bg-[var(--accent)] px-2.5 py-1 font-medium text-[var(--accent-ink)] disabled:opacity-40"
                   >
                     导入
+                  </button>
+                </div>
+
+                <div className="flex gap-1.5">
+                  <input
+                    value={localSkillPath}
+                    onChange={(e) => setLocalSkillPath(e.target.value)}
+                    placeholder="粘贴本地目录或 SKILL.md 路径导入…"
+                    className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[var(--text)]"
+                  />
+                  <button
+                    type="button"
+                    disabled={cfgBusy || !localSkillPath.trim()}
+                    onClick={async () => {
+                      setCfgBusy(true);
+                      setCfgNotice(null);
+                      try {
+                        const r = await fetch("/local_agent/skills/import_local", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({ path: localSkillPath.trim(), always: false }),
+                        });
+                        const d = (await r.json()) as { ok?: boolean; count?: number; error?: string };
+                        if (!d.ok) throw new Error(d.error || "导入失败");
+                        setLocalSkillPath("");
+                        await refetchSkills();
+                        setCfgNotice(`成功导入 ${d.count ?? 1} 个 Skill`);
+                      } catch (err) {
+                        setCfgNotice(err instanceof Error ? err.message : "导入失败");
+                      } finally {
+                        setCfgBusy(false);
+                      }
+                    }}
+                    className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-1 font-medium text-[var(--text)] hover:bg-[var(--hover)] disabled:opacity-40"
+                  >
+                    本地导入
                   </button>
                 </div>
 

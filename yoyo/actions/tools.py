@@ -8,6 +8,7 @@ import io
 import json
 import mimetypes
 import sqlite3
+import tempfile
 import uuid
 from pathlib import Path
 from typing import Any
@@ -384,6 +385,52 @@ async def prepare_poster(args: dict[str, Any]) -> dict[str, Any]:
     return await asyncio.to_thread(_run)
 
 
+def _encode_image_for_llm(raw_img: bytes) -> dict[str, str]:
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(raw_img)) as im:
+            im = im.convert("RGB")
+            if max(im.size) > 1280:
+                im.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im.save(buf, format="JPEG", quality=85)
+            return {"media_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode("ascii")}
+    except Exception:
+        return {"media_type": "image/png", "data": base64.b64encode(raw_img).decode("ascii")}
+
+
+def _call_local_agent_llm(
+    *,
+    system_prompt: str,
+    user_text: str,
+    images: list[dict[str, str]],
+    profile_id: str | None = None,
+    skill_names: list[str] | None = None,
+) -> str:
+    base_url = get_comfy_base_url().rstrip("/")
+    with httpx.Client(timeout=180.0, trust_env=False) as client:
+        resp = client.post(
+            f"{base_url}/local_agent/llm/complete",
+            json={
+                "system_prompt": system_prompt,
+                "user_text": user_text,
+                "images": images,
+                "profile_id": profile_id or None,
+                "skill_names": skill_names or [],
+            },
+        )
+    if resp.status_code == 404:
+        raise RuntimeError("未检测到 ComfyUI-LocalAgent 服务，请先安装并重启 ComfyUI")
+    data = resp.json() if resp.content else {}
+    if resp.status_code >= 400 or not data.get("ok"):
+        raise RuntimeError(str(data.get("error") or f"LLM 请求失败（HTTP {resp.status_code}）"))
+    text = str(data.get("text") or "").strip()
+    if not text:
+        raise RuntimeError("模型未返回任何文本内容")
+    return text
+
+
 async def run_tool_node(args: dict[str, Any]) -> dict[str, Any]:
     node_id = req_str(args, "nodeId", min_len=1)
     opts = args.get("options") if isinstance(args.get("options"), dict) else {}
@@ -442,9 +489,49 @@ async def run_tool_node(args: dict[str, Any]) -> dict[str, Any]:
                     return {"status": "failed", "error": err}
                 vid_title = vid["title"] or "视频"
             elif ntype == "video-relay":
-                err = "视频接力需连接右侧 ComfyUI 工作流节点，并在工作流节点上运行"
-                mark_node_failed(conn, node_id, err, engine="local")
-                return {"status": "failed", "error": err}
+                relay_action = str(opts.get("relayAction") or "")
+                if relay_action != "ai-prompt":
+                    err = "视频接力需连接右侧 ComfyUI 工作流节点，并在工作流节点上运行"
+                    mark_node_failed(conn, node_id, err, engine="local")
+                    return {"status": "failed", "error": err}
+                vid = next((n for n in inputs if n["type"] == "video"), None)
+                if not vid:
+                    err = "视频接力 AI 续写需要先连入一个视频节点"
+                    mark_node_failed(conn, node_id, err, engine="local")
+                    return {"status": "failed", "error": err}
+                vpath = resolve_usable_file(conn, proj, vid)
+                if not vpath:
+                    err = "连入的视频文件不可用"
+                    mark_node_failed(conn, node_id, err, engine="local")
+                    return {"status": "failed", "error": err}
+                from .generation import collect_video_source_prompt, parse_video_relay_config
+
+                cfg_offset, _wrap, legacy_prompt = parse_video_relay_config(node["content"])
+                raw_offset = opts.get("lastOffsetSec")
+                relay_offset = float(raw_offset) if raw_offset is not None else cfg_offset
+                if "h3Format" in opts:
+                    relay_h3_format = bool(opts.get("h3Format"))
+                else:
+                    try:
+                        relay_h3_format = bool(json.loads(node["content"] or "{}").get("h3Format", False))
+                    except Exception:
+                        relay_h3_format = False
+                if "noDialogue" in opts:
+                    relay_no_dialogue = bool(opts.get("noDialogue"))
+                else:
+                    try:
+                        relay_no_dialogue = bool(json.loads(node["content"] or "{}").get("noDialogue", False))
+                    except Exception:
+                        relay_no_dialogue = False
+                relay_prev_prompt = collect_video_source_prompt(conn, vid)
+                relay_text_hints = [
+                    (n["prompt"] or n["content"] or "").strip()
+                    for n in inputs
+                    if n["type"] in ("text", "sticky-note")
+                ]
+                relay_user_dir = "\n".join(
+                    p for p in [(node["prompt"] or legacy_prompt).strip(), *relay_text_hints] if p
+                )
             elif ntype == "llm-prompt":
                 llm_images: list[dict[str, str]] = []
                 llm_texts: list[str] = []
@@ -470,51 +557,38 @@ async def run_tool_node(args: dict[str, Any]) -> dict[str, Any]:
                                 if bp.is_file():
                                     raw_img = bp.read_bytes()
                         if raw_img:
-                            try:
-                                from PIL import Image
-
-                                with Image.open(io.BytesIO(raw_img)) as im:
-                                    im = im.convert("RGB")
-                                    if max(im.size) > 1280:
-                                        im.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
-                                    buf = io.BytesIO()
-                                    im.save(buf, format="JPEG", quality=85)
-                                    llm_images.append(
-                                        {
-                                            "media_type": "image/jpeg",
-                                            "data": base64.b64encode(buf.getvalue()).decode("ascii"),
-                                        }
-                                    )
-                            except Exception:
-                                llm_images.append(
-                                    {
-                                        "media_type": "image/png",
-                                        "data": base64.b64encode(raw_img).decode("ascii"),
-                                    }
-                                )
+                            llm_images.append(_encode_image_for_llm(raw_img))
                 llm_instruction = (node["prompt"] or "").strip()
                 raw_cfg = (node["content"] or "").strip()
                 llm_profile_id = ""
                 llm_skill_names: list[str] = []
                 llm_mode = ""
+                three_view_preset = "normal"
                 if raw_cfg.startswith("{"):
                     try:
                         parsed_cfg = json.loads(raw_cfg)
                         if isinstance(parsed_cfg, dict):
                             llm_mode = str(parsed_cfg.get("mode") or "").strip()
                             llm_profile_id = str(parsed_cfg.get("profileId") or "").strip()
+                            if str(parsed_cfg.get("threeViewPreset") or "").strip() == "ghost":
+                                three_view_preset = "ghost"
                             if isinstance(parsed_cfg.get("skillNames"), list):
                                 llm_skill_names = [str(s).strip() for s in parsed_cfg["skillNames"] if str(s).strip()]
+                            prompts_map = parsed_cfg.get("prompts")
+                            if isinstance(prompts_map, dict) and llm_mode in prompts_map:
+                                llm_instruction = str(prompts_map.get(llm_mode) or "").strip()
                     except Exception:
                         pass
                 elif raw_cfg in ("reverse", "expand", "three-view", "custom"):
-                    llm_mode = "three-view" if raw_cfg == "custom" else raw_cfg
-                if llm_mode == "custom":
-                    llm_mode = "three-view"
+                    llm_mode = raw_cfg
                 if not llm_mode:
                     llm_mode = "reverse" if llm_images else "expand"
                 if llm_mode == "three-view" and not llm_instruction:
-                    llm_instruction = "生成三视图人物设定卡 16:9"
+                    llm_instruction = (
+                        "请根据参考图或设定生成幽灵人台（无头）三视图角色设定卡，固定 16:9"
+                        if three_view_preset == "ghost"
+                        else "请根据参考图或设定生成正常三视图角色设定卡，固定 16:9"
+                    )
                 if not llm_images and not llm_texts and not llm_instruction:
                     err = "请先连入图片/文本节点，或在卡片内填写提示词指令"
                     mark_node_failed(conn, node_id, err, engine="local")
@@ -550,11 +624,82 @@ async def run_tool_node(args: dict[str, Any]) -> dict[str, Any]:
                 apath_out = extract_audio(vpath, out_dir, f"audio-{tag}.mp3")
             elif ntype == "video-compose":
                 cpath = compose_video(vpath, apath, out_dir, f"composed-{tag}.mp4", loop_audio=loop_audio)
+            elif ntype == "video-relay":
+                relay_dir = str(Path(tempfile.gettempdir()) / "yoyo_canvas_relay")
+                frames = extract_frames(
+                    vpath,
+                    relay_dir,
+                    f"relay-{tag}",
+                    mode="last",
+                    last_offset_sec=relay_offset,
+                )
+                last_path = frames.get("lastPath")
+                if not last_path or not Path(last_path).is_file():
+                    raise RuntimeError("未能从原视频提取到尾帧")
+                relay_img = _encode_image_for_llm(Path(last_path).read_bytes())
+                if relay_h3_format:
+                    silent_rule = (
+                        "所有角色全程保持沉默，严禁编写任何人物对白、旁白或人声，并在 overall_soundscape 中明确写明无对白（No dialogue, no spoken voice）；"
+                        if relay_no_dialogue
+                        else ""
+                    )
+                    relay_sys = (
+                        "你是严格遵循 MiniMax H3 提示词规范的 AI 视频续写专家。"
+                        "请仔细观察提供的原视频尾帧图片（作为下一段 I2VA 视频的首帧参考），"
+                        "结合前段视频提示词与用户续接方向，严格按照 Active Skill Packs 中 minimax-h3 的 I2VA 格式编写下一段续接提示词。"
+                        "要求：包含首帧对齐指令与 integrated_multimodal_description、overall_soundscape、non_diegetic_music 三个字段（英文描述，保留原语言台词/歌词）；"
+                        f"{silent_rule}"
+                        "紧接尾帧当前姿态、光影、人物外观与场景继续推进后续动作与运镜，不要重复前段已完成的动作；"
+                        "只输出最终 H3 提示词正文，不要任何解释或多余寒暄。"
+                    )
+                else:
+                    silent_rule = (
+                        "所有角色全程保持沉默，严禁编写任何人物对白、旁白、张嘴说话或人声描述；"
+                        if relay_no_dialogue
+                        else "仅当前段明确包含台词、旁白或背景音乐时才延续对应声音，否则不要强行加入人声说话；"
+                    )
+                    relay_sys = (
+                        "你是专业的 AI 视频续写提示词专家。请仔细观察提供的原视频尾帧图片，"
+                        "结合前段视频提示词与用户续接方向，编写一段可直接用于图生视频（I2V）模型的下一段续接提示词。"
+                        "要求：紧接尾帧画面当前姿态、光影、人物外观与场景继续推进后续动作与运镜；"
+                        f"不要重复前段已经完成的动作；{silent_rule}"
+                        "只输出最终提示词正文，不要任何解释或多余寒暄。"
+                    )
+                relay_parts = ["请根据这张原视频尾帧编写下一段视频的续接提示词。"]
+                if relay_prev_prompt:
+                    relay_parts.append(f"前段视频提示词：\n{relay_prev_prompt}")
+                if relay_user_dir:
+                    relay_parts.append(f"用户续接方向 / 参考文本：\n{relay_user_dir}")
+                llm_result_text = _call_local_agent_llm(
+                    system_prompt=relay_sys,
+                    user_text="\n\n".join(relay_parts),
+                    images=[relay_img],
+                    skill_names=["minimax-h3"] if relay_h3_format else [],
+                )
             elif ntype == "llm-prompt":
+                three_view_prompts = {
+                    "normal": (
+                        "你是严格遵循 yoyo-lira 写实角色设定规范的 AI 提示词专家。请根据输入参考图及用户要求，用流畅自然的中文散文（1000 汉字以内，纯正向描述、禁止使用否定词堆砌或手绘/原画/设定集等插画词）编写【正常三视图 · 16:9 写实角色设定卡】中文提示词，严格包含以下结构：\n"
+                        "1) 整体构图：画面比例固定为 16:9 横版，在同一张无分割线、无边框的平坦中性灰棚拍背景与同一地面上，从左到右横向并排展示同一位真实人物的三联写实棚拍照片；\n"
+                        "2) 左侧特写头像面板：证件照式构图，头部端正水平、正对镜头、视线平视、头发静止对称、中性表情；\n"
+                        "3) 中间正面全身面板：人物站姿端正、正对镜头、双臂自然垂放体侧，完整呈现身材比例与从领口到鞋履的全套服装；\n"
+                        "4) 右侧背面全身面板：正背对镜头站立，清晰记录背面发型与服装背部结构；\n"
+                        "5) 在三联中重复锁定同一人物身份锚点与完全一致的服装材质细节，采用侧向主光、60/30/10 色彩比例分配与一条简洁的摄影技术参数描述；只输出最终中文提示词正文，不要多余寒暄。"
+                    ),
+                    "ghost": (
+                        "你是严格遵循 yoyo-lira-nohead（幽灵人台 / 无头三视图变体）规范的 AI 提示词专家。请根据输入参考图及用户要求，用流畅自然的中文散文（1000 汉字以内，不要使用负面标签堆砌，也不要使用手绘/原画/设定集等插画词）编写【幽灵人台（无头）三视图 · 16:9 写实角色设定卡】中文提示词，必须严格包含以下三联结构与核心描述：\n"
+                        "1) 整体构图：画面比例固定为 16:9 横版，在同一张无分割线、无边框的平坦中性灰棚拍背景与同一地面上，从左到右横向并排展示三联写实棚拍照片，三个面板分工承载身份；\n"
+                        "2) 左侧特写头像面板（全图唯一可读的人脸）：头部端正水平、正对镜头、视线平视、头发静止对称、中性表情；\n"
+                        "3) 中间正面全身面板（幽灵人台 / 隐形穿着者，最关键）：必须明确写出中间正面全身展示的是由隐形穿着者撑起的同款服装（如同电商幽灵人台棚拍），具有自然的肩宽与肩斜轮廓、正面直立、双臂自然垂放体侧、约占面板高度四分之三；该面板中完全没有头、没有脖子、没有头发，肩膀上方直接留白为平坦中性灰背景，领口或连帽保持穿着时的空置立体形态且内部呈柔和阴影，仅承载身材比例、轮廓与从领口到鞋履的全套服装；\n"
+                        "4) 右侧背面全身面板：保留头部以正背面视角完整记录背面发型与服装背部结构（不露脸）；\n"
+                        "5) 在三联中保持服装材质、结构与细节完全一致，使用侧向主光、60/30/10 色彩比例与一条简洁的摄影技术参数描述；只输出最终中文提示词正文，不要多余寒暄。"
+                    ),
+                }
                 sys_prompts = {
                     "reverse": "你是专业 AI 绘画与视频提示词专家。请仔细观察输入图片，反推出可直接用于 ComfyUI 生图/生视频的高质量提示词（包含主体、构图、光线、镜头、风格与细节），只输出最终提示词正文，不要多余寒暄。",
                     "expand": "你是专业 AI 提示词优化专家。请将用户的简短想法或草稿扩写润色为细节丰富、画面感强、可直接用于 ComfyUI 生成的高质量提示词，只输出最终提示词正文，不要多余寒暄。",
-                    "three-view": "你是专业 AI 角色设定与三视图提示词专家。请根据用户输入（及参考图），生成包含正面、侧面、背面三视图、服装细节、配色与比例规范的高质量角色设定卡提示词，只输出最终提示词正文，不要多余寒暄。",
+                    "three-view": three_view_prompts[three_view_preset],
+                    "custom": "你是专业 AI 提示词与分镜助手。请严格按照用户的自定义指令与输入内容生成高质量结果，只输出最终结果正文，不要多余寒暄。",
                 }
                 parts: list[str] = []
                 if llm_instruction:
@@ -564,28 +709,26 @@ async def run_tool_node(args: dict[str, Any]) -> dict[str, Any]:
                 if not parts:
                     parts.append("请根据输入图片反推高质量生成提示词。")
                 base_url = get_comfy_base_url().rstrip("/")
-                sys_base = sys_prompts.get(llm_mode) or sys_prompts["three-view"]
-                if llm_skill_names:
-                    sys_base += "\n\n重要：用户已显式指定以下 Skill 技能规范，请严格按照 Active Skill Packs 中的模板、结构与约束生成最终提示词正文，优先遵循 Skill 规则。"
-                with httpx.Client(timeout=120.0, trust_env=False) as client:
-                    resp = client.post(
-                        f"{base_url}/local_agent/llm/complete",
-                        json={
-                            "system_prompt": sys_base,
-                            "user_text": "\n\n".join(parts),
-                            "images": llm_images,
-                            "profile_id": llm_profile_id or None,
-                            "skill_names": llm_skill_names,
-                        },
+                if llm_mode == "custom" and llm_skill_names:
+                    sys_base = (
+                        "你是一个严格遵循 Skill 规范的 AI 提示词助手。请严格按照下方 Active Skill Packs 中的规则、模板、数量与输出格式要求完成任务，不要擅自删减或合并条目。"
+                        "如果任务需要输出多条彼此独立的提示词（例如多个分镜或视频提示词），请在每条独立提示词之间使用单独一行的 `<<<SPLIT>>>` 分隔；若只需单条结果则不要输出分隔符。"
                     )
-                if resp.status_code == 404:
-                    raise RuntimeError("未检测到 ComfyUI-LocalAgent 服务，请先安装并重启 ComfyUI")
-                data = resp.json() if resp.content else {}
-                if resp.status_code >= 400 or not data.get("ok"):
-                    raise RuntimeError(str(data.get("error") or f"LLM 请求失败（HTTP {resp.status_code}）"))
-                llm_result_text = str(data.get("text") or "").strip()
-                if not llm_result_text:
-                    raise RuntimeError("模型未返回任何文本内容")
+                else:
+                    sys_base = sys_prompts.get(llm_mode) or sys_prompts["custom"]
+                    if llm_skill_names and llm_mode != "three-view":
+                        sys_base += (
+                            "\n\n重要：用户已显式指定以下 Skill 技能规范，请优先严格遵循 Active Skill Packs 中的模板、结构、数量与约束。"
+                            "若 Skill 要求输出多条独立提示词，请在每条之间用单独一行的 `<<<SPLIT>>>` 分隔。"
+                        )
+                req_skills = [] if llm_mode == "three-view" else llm_skill_names
+                llm_result_text = _call_local_agent_llm(
+                    system_prompt=sys_base,
+                    user_text="\n\n".join(parts),
+                    images=llm_images,
+                    profile_id=llm_profile_id or None,
+                    skill_names=req_skills,
+                )
         except Exception as exc:
             msg = str(exc)
             with db_transaction() as conn:
@@ -632,15 +775,34 @@ async def run_tool_node(args: dict[str, Any]) -> dict[str, Any]:
                     (now_ms(), node_id),
                 )
                 return {"status": "done", "error": None}
-            if ntype == "llm-prompt":
-                attach_result_node(
-                    conn,
-                    node,
-                    kind="text",
-                    title=f"{node['title'] or 'AI 提示词'} · 结果",
-                    content=llm_result_text,
-                    prompt=llm_result_text,
+            if ntype == "video-relay":
+                try:
+                    cur_cfg = json.loads(node["content"] or "{}")
+                    if not isinstance(cur_cfg, dict):
+                        cur_cfg = {}
+                except Exception:
+                    cur_cfg = {}
+                cur_cfg["wrapPrompt"] = False
+                conn.execute(
+                    "UPDATE canvas_nodes SET prompt=?, content=?, status='success', gen_status='done', gen_error=NULL, updated_at=? WHERE id=?",
+                    (llm_result_text, json.dumps(cur_cfg, ensure_ascii=False), now_ms(), node_id),
                 )
+                return {"status": "done", "error": None}
+            if ntype == "llm-prompt":
+                segments = [seg.strip() for seg in llm_result_text.split("<<<SPLIT>>>") if seg.strip()]
+                if not segments:
+                    segments = [llm_result_text]
+                base_title = node["title"] or "AI 提示词"
+                for idx, seg in enumerate(segments, start=1):
+                    card_title = f"{base_title} · 结果" if len(segments) == 1 else f"{base_title} · {idx}"
+                    attach_result_node(
+                        conn,
+                        node,
+                        kind="text",
+                        title=card_title,
+                        content=seg,
+                        prompt=seg,
+                    )
                 conn.execute(
                     "UPDATE canvas_nodes SET status='success', gen_status='done', gen_error=NULL, updated_at=? WHERE id=?",
                     (now_ms(), node_id),

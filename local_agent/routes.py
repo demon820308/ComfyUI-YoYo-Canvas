@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 from aiohttp import web
@@ -125,7 +126,8 @@ def register_routes(routes: web.RouteTableDef, engine: LocalAgentEngine) -> None
     # ------------------------------------------------------------------
     @routes.get("/agent/skills")
     async def list_skills(request: web.Request) -> web.Response:
-        return web.json_response({"skills": engine.storage.list_skills()})
+        scope = request.query.get("scope") or None
+        return web.json_response({"skills": engine.storage.list_skills(scope=scope)})
 
     @routes.post("/agent/skills")
     async def publish_skill(request: web.Request) -> web.Response:
@@ -136,6 +138,7 @@ def register_routes(routes: web.RouteTableDef, engine: LocalAgentEngine) -> None
                 description=str(body.get("description") or ""),
                 body=str(body.get("body") or ""),
                 always=bool(body.get("always", False)),
+                scope=str(body.get("scope") or "shared"),
             )
             return web.json_response(saved, status=201)
         except Exception as e:
@@ -154,6 +157,17 @@ def register_routes(routes: web.RouteTableDef, engine: LocalAgentEngine) -> None
             url = str(body.get("url") or "").strip()
             always = bool(body.get("always", False))
             imported = await _import_github_skills(url, engine.storage, always=always)
+            return web.json_response({"ok": True, "imported": imported, "count": len(imported)})
+        except Exception as e:
+            return web.json_response({"ok": False, "error": str(e)}, status=400)
+
+    @routes.post("/local_agent/skills/import_local")
+    async def import_skill_from_local(request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+            raw_path = str(body.get("path") or "").strip()
+            always = bool(body.get("always", False))
+            imported = _import_local_skills(raw_path, engine.storage, always=always)
             return web.json_response({"ok": True, "imported": imported, "count": len(imported)})
         except Exception as e:
             return web.json_response({"ok": False, "error": str(e)}, status=400)
@@ -304,8 +318,12 @@ def register_routes(routes: web.RouteTableDef, engine: LocalAgentEngine) -> None
                     for s in all_skills
                     if str(s.get("name") or "").strip().lower() in requested_skills
                 ]
-                if matched_blocks:
-                    system_parts.append("Active Skill Packs:\n" + "\n\n".join(matched_blocks))
+                if not matched_blocks:
+                    return web.json_response(
+                        {"ok": False, "error": f"未找到指定技能：{', '.join(str(x) for x in raw_skills)}"},
+                        status=400,
+                    )
+                system_parts.append("Active Skill Packs:\n" + "\n\n".join(matched_blocks))
             system_prompt = "\n\n".join(p for p in system_parts if p)
 
             user_text = str(body.get("user_text") or "").strip()
@@ -478,7 +496,7 @@ def register_routes(routes: web.RouteTableDef, engine: LocalAgentEngine) -> None
                 profile_id=profile_id,
                 skill_names=skill_names,
                 base_url=base_url,
-                shared_skills=engine.storage.list_skills(),
+                shared_skills=engine.storage.list_skills(scope="canvas"),
                 canvas_storage=canvas_storage,
             ):
                 await resp.write(f"data: {_json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
@@ -634,3 +652,62 @@ async def _import_github_skills(url: str, storage: Any, *, always: bool = False)
         if not imported:
             raise ValueError("在该 GitHub 仓库/目录下未找到任何 SKILL.md 文件")
         return imported
+
+
+def _import_local_skills(raw_path: str, storage: Any, *, always: bool = False) -> list[dict[str, Any]]:
+    """Import one SKILL.md file or walk a local directory for SKILL.md packs (inlining small references/)."""
+    clean = raw_path.strip().strip('"').strip("'")
+    if not clean:
+        raise ValueError("请输入本地目录或 SKILL.md 文件路径")
+
+    target = Path(clean).expanduser().resolve()
+    if not target.exists():
+        raise ValueError(f"本地路径不存在：{clean}")
+
+    def _upsert_skill_file(skill_file: Path, fallback_name: str) -> dict[str, Any]:
+        text = skill_file.read_text(encoding="utf-8", errors="replace")
+        sname, sdesc, sbody = parse_skill_markdown(text, fallback_name)
+        refs_dir = skill_file.parent / "references"
+        if refs_dir.is_dir():
+            ref_blocks: list[str] = []
+            for ref_file in sorted(refs_dir.iterdir()):
+                if not ref_file.is_file() or ref_file.suffix.lower() not in (".md", ".txt"):
+                    continue
+                if ref_file.stat().st_size > 512 * 1024:
+                    continue
+                ref_text = ref_file.read_text(encoding="utf-8", errors="replace").strip()
+                if ref_text:
+                    ref_blocks.append(f"### Reference: references/{ref_file.name}\n{ref_text}")
+            if ref_blocks:
+                sbody = f"{sbody}\n\n---\n" + "\n\n---\n".join(ref_blocks)
+        return storage.upsert_skill(name=sname, description=sdesc, body=sbody, always=always)
+
+    if target.is_file():
+        if target.suffix.lower() != ".md":
+            raise ValueError("请选择 .md 技能文件或包含 SKILL.md 的目录")
+        if target.stat().st_size > 512 * 1024:
+            raise ValueError("SKILL.md 文件过大 (>512KB)")
+        fb = target.parent.name if target.name.lower() == "skill.md" else target.stem
+        return [_upsert_skill_file(target, fb)]
+
+    if not target.is_dir():
+        raise ValueError(f"无效的本地路径：{clean}")
+
+    ignored_dirs = {".git", "node_modules", "__pycache__", ".venv"}
+    imported: list[dict[str, Any]] = []
+    for skill_file in sorted(target.rglob("*")):
+        if not skill_file.is_file() or skill_file.name.lower() != "skill.md":
+            continue
+        rel_parents = skill_file.relative_to(target).parts[:-1]
+        if any(p in ignored_dirs or p.startswith(".") for p in rel_parents):
+            continue
+        if skill_file.stat().st_size > 512 * 1024:
+            continue
+        fb = skill_file.parent.name if skill_file.parent != target else target.name
+        imported.append(_upsert_skill_file(skill_file, fb))
+        if len(imported) >= 20:
+            break
+
+    if not imported:
+        raise ValueError("在该本地目录中未找到任何 SKILL.md 文件")
+    return imported

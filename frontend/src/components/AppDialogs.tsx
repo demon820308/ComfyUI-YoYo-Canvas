@@ -411,11 +411,13 @@ export function AppDialogs(props: {
       })() : null}
 
       {toast ? (
-        <div
-          role="status"
-          className="fixed bottom-5 left-1/2 z-[95] -translate-x-1/2 rounded-full bg-[var(--surface-3)] px-4 py-2 text-sm shadow-xl"
-        >
-          {toast}
+        <div className="safe-top-offset pointer-events-none fixed inset-x-0 z-[95] flex h-14 items-center justify-center px-3">
+          <div
+            role="status"
+            className="rounded-full border border-[var(--border)] bg-[var(--surface-3)] px-4 py-1.5 text-sm shadow-xl"
+          >
+            {toast}
+          </div>
         </div>
       ) : null}
     </>

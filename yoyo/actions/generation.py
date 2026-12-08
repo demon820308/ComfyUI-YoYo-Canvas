@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import math
 import re
 import sqlite3
 from typing import Any
 
 from ..db import db_transaction, now_ms
-from ..workflows import stop_comfy_prompt
+from ..workflows import get_comfy_progress, stop_comfy_prompt
 from . import register_action
 from .common import get_node_row, iso_from_ms, opt_str, req_str
 from .records import record_generation_outcome
@@ -16,6 +18,18 @@ from .tools import collect_inputs, mark_node_failed
 
 _AUDIO_CUE_RE = re.compile(
     r"(?:声音|音色|嗓音|女声|男声|童声|口音|语调|语速|旁白|配音|台词|说话|音乐|配乐|BGM|背景音|环境音|音效|voice|vocal|tone|timbre|accent|music|bgm|sound|audio|sfx|dialogue|narrator)",
+    re.IGNORECASE,
+)
+_VOCAL_CUE_RE = re.compile(
+    r"(?:嗓音|女声|男声|童声|口音|语调|语速|旁白|配音|台词|说话|人声|对白|voice|vocal|timbre|accent|dialogue|narrator|speech|spoken)",
+    re.IGNORECASE,
+)
+_NO_DIALOGUE_PRESENT_RE = re.compile(
+    r"(?:no\s+dialogue|no\s+speech|no\s+spoken|remain\s+silent|无对白|无人声)",
+    re.IGNORECASE,
+)
+_H3_SOUNDSCAPE_RE = re.compile(
+    r"(overall_soundscape:\s*[^\n]*(?:\n(?!(?:integrated_multimodal_description|non_diegetic_music):)[^\n]*)*)",
     re.IGNORECASE,
 )
 
@@ -41,7 +55,7 @@ def _is_english_dominant(text: str) -> bool:
     return bool(text) and bool(_LATIN_RE.search(text)) and not bool(_CJK_RE.search(text))
 
 
-def extract_audio_cues(prev_prompt: str, max_len: int = 480) -> str:
+def extract_audio_cues(prev_prompt: str, max_len: int = 480, *, exclude_vocal: bool = False) -> str:
     """Extract only voice/audio/BGM segments from the preceding video prompt without cutting mid-word."""
     raw = (prev_prompt or "").strip()
     if not raw:
@@ -51,6 +65,8 @@ def extract_audio_cues(prev_prompt: str, max_len: int = 480) -> str:
     seen: set[str] = set()
     for p in parts:
         if not _AUDIO_CUE_RE.search(p):
+            continue
+        if exclude_vocal and _VOCAL_CUE_RE.search(p):
             continue
         cleaned = _STRUCTURED_KEY_RE.sub("", p).strip(" \"'`")
         if cleaned and cleaned not in seen:
@@ -86,10 +102,74 @@ def collect_video_source_prompt(conn: sqlite3.Connection, video_node: sqlite3.Ro
     return "\n".join(parts).strip()
 
 
-def build_video_relay_effective_prompt(own_prompt: str, prev_video_prompt: str = "") -> str:
+DEFAULT_RELAY_LAST_OFFSET_SEC = 0.05
+
+
+def parse_video_relay_config(raw_content: str | None) -> tuple[float, bool, str]:
+    """Parse video-relay node content JSON -> (last_offset_sec, wrap_prompt, legacy_prompt)."""
+    raw = (raw_content or "").strip()
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(raw)
+        except Exception:
+            obj = None
+        if isinstance(obj, dict):
+            val = obj.get("lastOffsetSec")
+            try:
+                sec = float(val) if val is not None and not isinstance(val, bool) else DEFAULT_RELAY_LAST_OFFSET_SEC
+            except (TypeError, ValueError):
+                sec = DEFAULT_RELAY_LAST_OFFSET_SEC
+            if not math.isfinite(sec) or sec < 0:
+                sec = DEFAULT_RELAY_LAST_OFFSET_SEC
+            wrap_prompt = bool(obj.get("wrapPrompt", False))
+            return sec, wrap_prompt, ""
+    return DEFAULT_RELAY_LAST_OFFSET_SEC, False, raw
+
+
+def _inject_no_dialogue(text: str) -> str:
+    if not text or _NO_DIALOGUE_PRESENT_RE.search(text):
+        return text
+    is_h3 = "integrated_multimodal_description:" in text or "overall_soundscape:" in text
+    if is_h3:
+        clause = "No dialogue, no spoken voice, characters remain silent."
+        if _H3_SOUNDSCAPE_RE.search(text):
+            def _append_soundscape(m: re.Match[str]) -> str:
+                seg = m.group(1).rstrip()
+                sep = "" if seg.endswith((".", "!", "?", "。", "！", "？")) else "."
+                return f"{seg}{sep} {clause}"
+            return _H3_SOUNDSCAPE_RE.sub(_append_soundscape, text, count=1)
+        return f"{text.rstrip()}\n\noverall_soundscape: {clause}"
+    sep = "" if text.endswith((".", "!", "?", "。", "！", "？")) else ("。" if _CJK_RE.search(text) and not _LATIN_RE.search(text) else ".")
+    return f"{text}{sep} no dialogue, no speech, characters remain silent."
+
+
+def build_video_relay_effective_prompt(
+    own_prompt: str,
+    prev_video_prompt: str = "",
+    *,
+    wrap_prompt: bool = False,
+    no_dialogue: bool = False,
+) -> str:
     own = (own_prompt or "").strip()
-    audio_cues = extract_audio_cues(prev_video_prompt)
+    audio_cues = extract_audio_cues(prev_video_prompt, exclude_vocal=no_dialogue)
     use_en = _is_english_dominant(own or prev_video_prompt)
+
+    def _finish(out: str) -> str:
+        return _inject_no_dialogue(out) if no_dialogue else out
+
+    if own and not wrap_prompt:
+        if (
+            audio_cues
+            and audio_cues not in own
+            and "overall_soundscape:" not in own
+            and "non_diegetic_music:" not in own
+        ):
+            if use_en:
+                sep = "" if own.endswith((".", "!", "?", "。", "！", "？")) else "."
+                return _finish(f"{own}{sep} Audio continuity: {audio_cues}.")
+            sep = "" if own.endswith(("。", "！", "？", ".", "!", "?")) else "。"
+            return _finish(f"{own}{sep}声音延续：{audio_cues}。")
+        return _finish(own)
     if use_en:
         audio_clause = (
             f"Audio continuity: {audio_cues}. "
@@ -98,22 +178,22 @@ def build_video_relay_effective_prompt(own_prompt: str, prev_video_prompt: str =
         )
         if own:
             sep = "" if own.endswith((".", "!", "?", "。", "！", "？")) else "."
-            return (
+            return _finish(
                 f"Continue seamlessly from the reference last frame: {own}{sep} "
-                f"{audio_clause}Maintain consistent character appearance, voice timbre, lighting, style, and ambient sound without abrupt cuts."
+                f"{audio_clause}Maintain consistent character appearance, lighting, and visual style without abrupt cuts."
             )
-        return (
+        return _finish(
             f"Continue seamlessly from the reference last frame, preserving composition, character appearance, lighting, and scene. "
             f"{audio_clause}Evolve subtle motion and camera movement naturally without repeating completed actions or abrupt cuts."
         )
     audio_clause = f"声音延续：{audio_cues}。" if audio_cues and audio_cues not in own else ""
     if own:
         sep = "" if own.endswith(("。", "！", "？", ".", "!", "?")) else "。"
-        return f"紧接参考图（原视频尾帧）画面自然续接：{own}{sep}{audio_clause}保持人物外观、声音音色、画风、光影与环境音效连贯一致。"
-    return (
-        f"紧接参考图（原视频尾帧）的画面构图、人物外观、声音音色、光影色调与场景，{audio_clause}"
+        return _finish(f"紧接参考图（原视频尾帧）画面自然续接：{own}{sep}{audio_clause}保持人物外观、画风、光影与场景连贯一致。")
+    return _finish(
+        f"紧接参考图（原视频尾帧）的画面构图、人物外观、光影色调与场景，{audio_clause}"
         "顺畅自然地延续当前状态并继续演绎后续细微动作与镜头运动，"
-        "保持画面与声音连贯、节奏自然，不要重复前段已完成的动作，也不要突兀跳切。"
+        "保持画面连贯、节奏自然，不要重复前段已完成的动作，也不要突兀跳切。"
     )
 
 
@@ -149,6 +229,28 @@ async def list_generation_requests(args: dict[str, Any]) -> dict[str, Any]:
                     ORDER BY n.updated_at DESC
                     """
                 ).fetchall()
+            def _row_prompt(r: sqlite3.Row) -> str:
+                p = (r["prompt"] or "").strip()
+                if p:
+                    return p
+                if r["type"] in ("workflow", "video-relay", "llm-prompt"):
+                    return ""
+                return (r["content"] or "").strip()
+
+            def _row_progress(r: sqlite3.Row) -> dict[str, Any] | None:
+                if r["type"] != "workflow":
+                    return None
+                prog = get_comfy_progress(str(r["gen_task_id"] or ""), str(r["id"]))
+                if not prog:
+                    return None
+                return {
+                    "state": str(prog.get("state") or "queued"),
+                    "value": int(prog.get("value") or 0),
+                    "max": int(prog.get("max") or 0),
+                    "percent": int(prog.get("percent") or 0),
+                    "node": prog.get("node"),
+                }
+
             return {
                 "requests": [
                     {
@@ -166,10 +268,11 @@ async def list_generation_requests(args: dict[str, Any]) -> dict[str, Any]:
                         "genRatio": r["gen_ratio"],
                         "genSize": r["gen_size"],
                         "genDuration": r["gen_duration"],
-                        "prompt": (r["prompt"] or r["content"] or "").strip(),
+                        "prompt": _row_prompt(r),
                         "genStatus": r["gen_status"],
                         "genError": r["gen_error"],
                         "genStartedAt": iso_from_ms(r["gen_started_at"]),
+                        "progress": _row_progress(r),
                     }
                     for r in rows
                 ]

@@ -79,6 +79,7 @@ export type AppCanvasWorkspaceProps = {
   groupSelection: StageProps["groupSelection"];
   ungroupSelection: StageProps["ungroupSelection"];
   onMergeVideos: StageProps["onMergeVideos"];
+  onMergeRelayVideos?: StageProps["onMergeRelayVideos"];
   onExportVideos: StageProps["onExportVideos"];
   bottomToolbar: Omit<ToolbarProps, "keyboardUp" | "canvasTool" | "multiSelectMode" | "setMultiSelectMode" | "hasSelection" | "showMediaInfo">;
   zoomTo: ControlsProps["zoomTo"];
@@ -171,7 +172,7 @@ export function AppCanvasWorkspace(p: AppCanvasWorkspaceProps) {
       <div
         ref={p.canvasRef}
         data-canvas-root
-        className="relative min-w-0 flex-1 touch-none overscroll-none overflow-hidden bg-[var(--board)]"
+        className="relative min-w-0 flex-1 touch-none select-none overscroll-none overflow-hidden bg-[var(--board)]"
         style={{
           ...view.canvasBackgroundStyle,
           cursor: p.spaceDown || p.canvasTool === "pan" ? "grab" : undefined,
@@ -179,6 +180,12 @@ export function AppCanvasWorkspace(p: AppCanvasWorkspaceProps) {
         onPointerDown={p.onCanvasPointerDown}
         onContextMenu={p.onCanvasContextMenu}
         onDoubleClick={p.onCanvasDoubleClick}
+        onDragStart={(e) => {
+          // Prevent accidental native HTML5 drags (selected text, images) from hijacking canvas pan.
+          if (!(e.target instanceof HTMLElement && e.target.closest("[draggable='true']"))) {
+            e.preventDefault();
+          }
+        }}
         onDragOver={(e) => {
           if (e.dataTransfer.types.includes(ASSET_DRAG_MIME)) {
             e.preventDefault();
@@ -266,6 +273,7 @@ export function AppCanvasWorkspace(p: AppCanvasWorkspaceProps) {
               groupSelection={p.groupSelection}
               ungroupSelection={p.ungroupSelection}
               onMergeVideos={p.onMergeVideos}
+              onMergeRelayVideos={p.onMergeRelayVideos}
               onExportVideos={p.onExportVideos}
             />
             <HoverMediaPreview

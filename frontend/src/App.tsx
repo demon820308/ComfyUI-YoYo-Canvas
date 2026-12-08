@@ -624,6 +624,7 @@ export function App() {
         groupSelection={groupSelection}
         ungroupSelection={ungroupSelection}
         onMergeVideos={() => mergeSelectedVideos(multiSelectedVideos)}
+        onMergeRelayVideos={(videos) => mergeSelectedVideos(videos, 1)}
         onExportVideos={() => exportSelectedVideos(multiSelectedVideos)}
         bottomToolbar={{
           canUndo,

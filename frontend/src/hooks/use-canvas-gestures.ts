@@ -364,6 +364,7 @@ const onCanvasPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
       : "pan"
     : canvasTool;
   if (e.button === 1 || activeTool === "pan") {
+    window.getSelection()?.removeAllRanges();
     gestureRef.current = {
       kind: "pan",
       startX: e.clientX,

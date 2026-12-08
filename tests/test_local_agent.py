@@ -423,6 +423,34 @@ class TestRoutesAndWebSocket(AioHTTPTestCase):
         r = await self.client.delete("/agent/skills/flux-pro")
         self.assertTrue((await r.json())["deleted"])
 
+        # Local directory skill import (with references/ inlining)
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as td:
+            local_skills_root = Path(td) / "local_skills"
+            s1 = local_skills_root / "h3-prompt-writing"
+            (s1 / "references").mkdir(parents=True)
+            (s1 / "SKILL.md").write_text("---\nname: h3-prompt-writing\ndescription: H3 guide\n---\n\nMain body", encoding="utf-8")
+            (s1 / "references" / "base-en.txt").write_text("Base reference guide", encoding="utf-8")
+            s2 = local_skills_root / "style-a"
+            s2.mkdir(parents=True)
+            (s2 / "SKILL.md").write_text("# Style A\n\nStyle body", encoding="utf-8")
+
+            r = await self.client.post("/local_agent/skills/import_local", json={"path": str(local_skills_root)})
+            self.assertEqual(r.status, 200)
+            imp = await r.json()
+            self.assertTrue(imp["ok"])
+            self.assertEqual(imp["count"], 2)
+            imported_map = {item["name"]: item for item in imp["imported"]}
+            self.assertIn("Base reference guide", imported_map["h3-prompt-writing"]["body"])
+            self.assertIn("style-a", imported_map)
+
+            r = await self.client.post("/local_agent/skills/import_local", json={"path": str(local_skills_root / "missing")})
+            self.assertEqual(r.status, 400)
+        for name in ("h3-prompt-writing", "style-a"):
+            await self.client.delete(f"/agent/skills/{name}")
+
         # Memories CRUD
         r = await self.client.put("/local_agent/memories", json={"key": "res", "value": "1024x1024"})
         self.assertEqual(r.status, 200)
@@ -535,6 +563,37 @@ class TestRoutesAndWebSocket(AioHTTPTestCase):
         self.assertEqual(captured[0]["temperature"], 1.0)
         self.assertEqual(captured[1]["thinking"], {"type": "disabled"})
         self.assertEqual(captured[1]["temperature"], 0.4)
+
+    def test_builtin_prompts_and_scoped_skills(self) -> None:
+        from local_agent.canvas_agent import CANVAS_SYSTEM_PROMPT
+        from local_agent.config import DEFAULT_SYSTEM_PROMPT
+
+        self.assertIn("ComfyUI", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("connect", DEFAULT_SYSTEM_PROMPT)
+        self.assertIn("canvas_get_state", CANVAS_SYSTEM_PROMPT)
+        self.assertIn("canvas_list_workflows", CANVAS_SYSTEM_PROMPT)
+
+        with tempfile.TemporaryDirectory() as td:
+            st = AgentStorage(os.path.join(td, "skills.db"))
+            added = st.seed_builtin_skills()
+            self.assertGreaterEqual(added, 5)
+
+            comfy_names = {s["name"] for s in st.list_skills(scope="comfyui")}
+            canvas_names = {s["name"] for s in st.list_skills(scope="canvas")}
+            self.assertIn("fix-workflow", comfy_names)
+            self.assertNotIn("storyboard", comfy_names)
+            self.assertIn("storyboard", canvas_names)
+            self.assertNotIn("fix-workflow", canvas_names)
+
+            # Shared skill is visible in both scopes
+            st.upsert_skill(name="shared-style", description="Shared", body="Body", scope="shared")
+            self.assertIn("shared-style", {s["name"] for s in st.list_skills(scope="comfyui")})
+            self.assertIn("shared-style", {s["name"] for s in st.list_skills(scope="canvas")})
+
+            # Deleting a built-in skill must not be resurrected by a subsequent seed
+            self.assertTrue(st.delete_skill("storyboard"))
+            self.assertEqual(st.seed_builtin_skills(), 0)
+            self.assertNotIn("storyboard", {s["name"] for s in st.list_skills(scope="canvas")})
 
 
 if __name__ == "__main__":

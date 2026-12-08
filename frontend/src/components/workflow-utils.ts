@@ -412,6 +412,68 @@ export function sortWorkflowsByUsage(
     .map((x) => x.wf);
 }
 
+export const RESOLUTION_PREFS_STORAGE_KEY = "yoyo-lite-resolution-prefs-v1";
+export type ResolutionRole = "megapixels" | "aspect_ratio" | "width" | "height";
+export type ResolutionPrefs = Partial<Record<ResolutionRole, string | number>>;
+
+const RESOLUTION_ROLES = new Set<string>(["megapixels", "aspect_ratio", "width", "height"]);
+
+export function isResolutionRole(role: string | undefined): role is ResolutionRole {
+  return Boolean(role && RESOLUTION_ROLES.has(role));
+}
+
+export function loadRememberedResolutionPrefs(): ResolutionPrefs {
+  try {
+    const raw = localStorage.getItem(RESOLUTION_PREFS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: ResolutionPrefs = {};
+    for (const k of RESOLUTION_ROLES) {
+      const v = (parsed as Record<string, unknown>)[k];
+      if (typeof v === "string" || typeof v === "number") {
+        out[k as ResolutionRole] = v;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveRememberedResolutionPrefs(patch: ResolutionPrefs): void {
+  const next = { ...loadRememberedResolutionPrefs(), ...patch };
+  try {
+    localStorage.setItem(RESOLUTION_PREFS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function buildRememberedResolutionValues(
+  ports: WorkflowPort[],
+  prefs: ResolutionPrefs = loadRememberedResolutionPrefs(),
+): Record<string, string | number> {
+  const values: Record<string, string | number> = {};
+  for (const port of ports) {
+    if (!isResolutionRole(port.role)) continue;
+    const saved = prefs[port.role];
+    if (saved === undefined || saved === null || String(saved).trim() === "") continue;
+    if (port.kind === "select") {
+      const opts = (port.options ?? []).map(String);
+      if (opts.length > 0 && !opts.includes(String(saved))) continue;
+      values[portKeyOf(port)] = String(saved);
+    } else if (port.kind === "number") {
+      const n = Number(saved);
+      if (!Number.isFinite(n)) continue;
+      if (typeof port.min === "number" && n < port.min) continue;
+      if (typeof port.max === "number" && n > port.max) continue;
+      values[portKeyOf(port)] = String(saved);
+    }
+  }
+  return values;
+}
+
 export const WORKFLOW_OUTPUTS_STORAGE_KEY = "yoyo-lite-workflow-outputs-v1";
 
 export function loadRememberedOutputs(

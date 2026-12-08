@@ -53,6 +53,7 @@ describe("gesture-math", () => {
 });
 
 import {
+  buildRememberedResolutionValues,
   computeAutoBindings,
   computeWidthHeightForMp,
   computeWorkflowImageSlotBadges,
@@ -66,7 +67,13 @@ import {
 import {
   buildVideoRelayPreviewPrompt,
   extractAudioCues,
+  parseVideoRelayLastOffset,
 } from "../components/ToolNodeBody";
+import {
+  collectVideoRelayPromptInput,
+  nodePreviewText,
+  parseVideoRelayConfig,
+} from "../node-utils";
 
 describe("app-helpers", () => {
   test("EXTENSION_ENTRIES 包含 7 类纯本地扩展工具入口", () => {
@@ -279,5 +286,62 @@ describe("app-helpers", () => {
     );
     expect(badges.get("img-b")?.label).toBe("图片1");
     expect(badges.get("img-a")?.label).toBe("图片2");
+
+    // video-relay offset parsing, wrapPrompt, upstream text combining & preview text
+    expect(parseVideoRelayLastOffset('{"lastOffsetSec":0.25}')).toBe(0.25);
+    expect(parseVideoRelayLastOffset('{"lastOffsetSec":-2}')).toBe(0.05);
+    expect(parseVideoRelayLastOffset("legacy prompt")).toBe(0.05);
+    expect(parseVideoRelayConfig('{"lastOffsetSec":0.25,"wrapPrompt":true}')).toEqual({
+      lastOffsetSec: 0.25,
+      wrapPrompt: true,
+      h3Format: false,
+      noDialogue: false,
+      legacyPrompt: "",
+    });
+    expect(
+      buildVideoRelayPreviewPrompt("Women raise weapons", "Soft female voice, steady rain", false, true),
+    ).toContain("no dialogue, no speech, characters remain silent.");
+    expect(
+      buildVideoRelayPreviewPrompt(
+        "integrated_multimodal_description: [Shot 1] Rain.\n\noverall_soundscape: Steady rain.\n\nnon_diegetic_music: None.",
+        "",
+        false,
+        true,
+      ),
+    ).toContain("overall_soundscape: Steady rain. No dialogue, no spoken voice, characters remain silent.");
+    expect(
+      collectVideoRelayPromptInput(
+        { type: "video-relay", content: '{"lastOffsetSec":0.05}', prompt: "镜头推近" } as CanvasNode,
+        [{ type: "text", content: "人物抬头微笑", prompt: "" } as CanvasNode],
+      ),
+    ).toBe("镜头推近\n人物抬头微笑");
+    expect(buildVideoRelayPreviewPrompt("镜头推近", "", false)).toBe("镜头推近");
+    expect(buildVideoRelayPreviewPrompt("镜头推近", "", true)).toContain("紧接参考图");
+    expect(
+      nodePreviewText({
+        type: "video-relay",
+        content: '{"lastOffsetSec":0.25}',
+        prompt: "镜头缓缓推进",
+      } as CanvasNode),
+    ).toBe("镜头缓缓推进");
+    expect(
+      nodePreviewText({
+        type: "video-relay",
+        content: '{"lastOffsetSec":0.25}',
+        prompt: "",
+      } as CanvasNode),
+    ).toBe("");
+
+    // Remembered resolution prefs apply to matching workflow ports & respect options/bounds
+    const resValues = buildRememberedResolutionValues(
+      [
+        { key: "30.mp", nodeId: "30", name: "分辨率 (MP)", kind: "number", role: "megapixels", min: 0.1, max: 4 },
+        { key: "30.ar", nodeId: "30", name: "宽高比", kind: "select", role: "aspect_ratio", options: ["16:9", "9:16"] },
+        { key: "31.w", nodeId: "31", name: "宽度", kind: "number", role: "width", min: 256, max: 2048 },
+        { key: "32.steps", nodeId: "32", name: "步数", kind: "number", role: "steps" },
+      ],
+      { megapixels: "0.44", aspect_ratio: "9:16", width: 4096 },
+    );
+    expect(resValues).toEqual({ "30.mp": "0.44", "30.ar": "9:16" });
   });
 });

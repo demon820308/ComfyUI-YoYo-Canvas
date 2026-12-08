@@ -23,6 +23,7 @@ def register_local_agent(server: Any) -> bool:
     from .routes import register_routes
 
     engine = LocalAgentEngine()
+    engine.storage.seed_builtin_skills()
     register_routes(routes, engine)
     try:
         from comfy_api import feature_flags

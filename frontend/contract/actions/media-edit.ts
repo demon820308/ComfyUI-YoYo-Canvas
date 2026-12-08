@@ -548,6 +548,7 @@ export const MediaEditActions = {
     request: z.object({
       projectId: z.string(),
       nodeIds: z.array(z.string()).min(2),
+      trimSeamFrames: z.number().int().min(0).max(10).optional(),
     }),
     response: z.object({
       status: z.enum(["done", "failed"]),

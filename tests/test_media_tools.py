@@ -210,6 +210,7 @@ class TestMediaTools(unittest.TestCase):
                         "content": "",
                         "prompt": "",
                         "status": "idle",
+                        "status": "idle",
                         "hidden": False,
                         "groupId": None,
                         "color": None,
@@ -272,15 +273,53 @@ class TestMediaTools(unittest.TestCase):
             self.assertEqual((sx, sy), (420.0, 100.0))
 
         # Audio cue extraction preserves voice/BGM without copying visual actions
-        from yoyo.actions.generation import build_video_relay_effective_prompt
+        from yoyo.actions.generation import (
+            build_video_relay_effective_prompt,
+            parse_video_relay_config,
+        )
 
         relay_txt = build_video_relay_effective_prompt(
             "少女微笑挥手",
             "女孩在舞台上托马斯旋转，温柔甜美女声，轻快钢琴背景音乐",
         )
+        self.assertIn("少女微笑挥手", relay_txt)
         self.assertIn("温柔甜美女声", relay_txt)
         self.assertIn("轻快钢琴背景音乐", relay_txt)
         self.assertNotIn("托马斯旋转", relay_txt)
+        self.assertNotIn("紧接参考图", relay_txt)
+
+        wrapped_txt = build_video_relay_effective_prompt(
+            "少女微笑挥手",
+            "女孩在舞台上托马斯旋转，温柔甜美女声",
+            wrap_prompt=True,
+        )
+        self.assertTrue(wrapped_txt.startswith("紧接参考图"))
+
+        # no_dialogue filters vocal cues and appends silent clause (or injects into H3 overall_soundscape)
+        silent_plain = build_video_relay_effective_prompt(
+            "Women raise their weapons.",
+            "Soft female voice, steady rain",
+            no_dialogue=True,
+        )
+        self.assertIn("no dialogue, no speech, characters remain silent.", silent_plain)
+        self.assertNotIn("Soft female voice", silent_plain)
+
+        h3_src = (
+            "integrated_multimodal_description: [Shot 1] Rain falls.\n\n"
+            "overall_soundscape: Steady rain patters.\n\n"
+            "non_diegetic_music: Gentle piano."
+        )
+        silent_h3 = build_video_relay_effective_prompt(h3_src, "", no_dialogue=True)
+        self.assertIn(
+            "overall_soundscape: Steady rain patters. No dialogue, no spoken voice, characters remain silent.",
+            silent_h3,
+        )
+        self.assertTrue(silent_h3.endswith("non_diegetic_music: Gentle piano."))
+
+        # Relay config parses JSON lastOffsetSec/wrapPrompt and preserves legacy plain-text fallback
+        self.assertEqual(parse_video_relay_config('{"lastOffsetSec": 0.25, "wrapPrompt": true}'), (0.25, True, ""))
+        self.assertEqual(parse_video_relay_config('{"lastOffsetSec": -1}'), (0.05, False, ""))
+        self.assertEqual(parse_video_relay_config("旧版续接词"), (0.05, False, "旧版续接词"))
 
     def test_upload_media_fits_card_size_to_portrait_aspect_ratio(self) -> None:
         from PIL import Image
@@ -309,6 +348,108 @@ class TestMediaTools(unittest.TestCase):
         self.assertEqual(node["genSize"], "300x400")
         self.assertEqual(node["genRatio"], "3:4")
         self.assertGreater(node["height"], node["width"])
+
+    def test_llm_prompt_modes_and_multi_split(self) -> None:
+        import json
+        from unittest.mock import patch
+        from yoyo.actions import ACTIONS
+        from yoyo.db import db_transaction
+
+        proj = asyncio.run(ACTIONS["createProject"]({"name": "LlmPromptTest"}))
+        pid = proj["id"]
+        n_custom = asyncio.run(
+            ACTIONS["addNode"](
+                {
+                    "projectId": pid,
+                    "node": {
+                        "id": "llm-custom-1",
+                        "type": "llm-prompt",
+                        "title": "AI 提示词",
+                        "x": 0,
+                        "y": 0,
+                        "width": 320,
+                        "height": 230,
+                        "content": json.dumps({"mode": "custom", "skillNames": ["video-3"]}),
+                        "prompt": "生成3个分镜视频提示词",
+                        "status": "idle",
+                    },
+                }
+            )
+        )
+        n_ghost = asyncio.run(
+            ACTIONS["addNode"](
+                {
+                    "projectId": pid,
+                    "node": {
+                        "id": "llm-ghost-1",
+                        "type": "llm-prompt",
+                        "title": "三视图幽灵",
+                        "x": 0,
+                        "y": 300,
+                        "width": 320,
+                        "height": 230,
+                        "content": json.dumps({"mode": "three-view", "threeViewPreset": "ghost", "skillNames": ["video-3"]}),
+                        "prompt": "",
+                        "status": "idle",
+                    },
+                }
+            )
+        )
+
+        captured: list[dict] = []
+
+        class _FakeResp:
+            status_code = 200
+            content = b"{}"
+
+            def __init__(self, text: str) -> None:
+                self._text = text
+
+            def json(self) -> dict:
+                return {"ok": True, "text": self._text}
+
+        class _FakeClient:
+            def __init__(self, *args, **kwargs) -> None:
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args) -> None:
+                pass
+
+            def post(self, url: str, json: dict):
+                captured.append(json)
+                if len(captured) == 1:
+                    return _FakeResp("视频1提示词\n<<<SPLIT>>>\n视频2提示词\n<<<SPLIT>>>\n视频3提示词")
+                return _FakeResp("幽灵三视图 16:9 提示词")
+
+        with patch("yoyo.actions.tools.httpx.Client", _FakeClient):
+            res1 = asyncio.run(ACTIONS["runToolNode"]({"projectId": pid, "nodeId": "llm-custom-1"}))
+            res2 = asyncio.run(ACTIONS["runToolNode"]({"projectId": pid, "nodeId": "llm-ghost-1"}))
+
+        self.assertEqual(res1["status"], "done")
+        self.assertEqual(res2["status"], "done")
+        self.assertEqual(captured[0]["skill_names"], ["video-3"])
+        self.assertNotIn("三视图", captured[0]["system_prompt"])
+        self.assertEqual(captured[1]["skill_names"], [])
+        self.assertIn("yoyo-lira-nohead", captured[1]["system_prompt"])
+        self.assertIn("16:9", captured[1]["system_prompt"])
+
+        with db_transaction() as conn:
+            custom_outs = conn.execute(
+                "SELECT n.title, n.content FROM canvas_edges e JOIN canvas_nodes n ON n.id = e.to_node_id WHERE e.from_node_id = ? ORDER BY n.seq",
+                ("llm-custom-1",),
+            ).fetchall()
+            ghost_outs = conn.execute(
+                "SELECT n.title, n.content FROM canvas_edges e JOIN canvas_nodes n ON n.id = e.to_node_id WHERE e.from_node_id = ?",
+                ("llm-ghost-1",),
+            ).fetchall()
+
+        self.assertEqual([r["content"] for r in custom_outs], ["视频1提示词", "视频2提示词", "视频3提示词"])
+        self.assertEqual([r["title"] for r in custom_outs], ["AI 提示词 · 1", "AI 提示词 · 2", "AI 提示词 · 3"])
+        self.assertEqual(len(ghost_outs), 1)
+        self.assertEqual(ghost_outs[0]["content"], "幽灵三视图 16:9 提示词")
 
 
 if __name__ == "__main__":

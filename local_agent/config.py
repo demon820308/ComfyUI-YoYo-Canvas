@@ -42,7 +42,9 @@ def _migrate_legacy_local_agent_data() -> None:
 
 _migrate_legacy_local_agent_data()
 
-DEFAULT_SYSTEM_PROMPT = (
+PROMPTS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
+
+_LEGACY_DEFAULT_SYSTEM_PROMPT = (
     "You are YoYo Agent, an expert ComfyUI workflow engineer running locally inside ComfyUI. "
     "You can inspect the user's live canvas, search installed custom nodes and local model files, "
     "build or modify workflows directly on the canvas in real time, and run workflows to verify results.\n"
@@ -57,6 +59,22 @@ DEFAULT_SYSTEM_PROMPT = (
     "ALWAYS alert the user BEFORE running the workflow (use ask_user with clear options: e.g. 'Wire uploaded image into canvas for Image-to-Image' vs 'Keep current Text-to-Image workflow using prompt only').\n"
     "5. Reply in the same language as the user."
 )
+
+
+def load_prompt_md(filename: str, fallback: str) -> str:
+    """Load an agent prompt markdown file from local_agent/prompts/, falling back if missing."""
+    path = os.path.join(PROMPTS_DIR, filename)
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read().strip()
+        if text:
+            return text
+    except OSError:
+        pass
+    return fallback
+
+
+DEFAULT_SYSTEM_PROMPT = load_prompt_md("comfyui_agent.md", _LEGACY_DEFAULT_SYSTEM_PROMPT)
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "active_profile": "openai-default",
@@ -114,6 +132,9 @@ def load_config() -> dict[str, Any]:
 
         merged = copy.deepcopy(DEFAULT_CONFIG)
         merged.update({k: v for k, v in data.items() if k != "profiles"})
+        # Upgrade untouched legacy default prompt to comfyui_agent.md
+        if merged.get("system_prompt") == _LEGACY_DEFAULT_SYSTEM_PROMPT:
+            merged["system_prompt"] = DEFAULT_SYSTEM_PROMPT
         if isinstance(data.get("profiles"), dict) and data["profiles"]:
             merged["profiles"] = data["profiles"]
         if merged["active_profile"] not in merged["profiles"]:

@@ -456,6 +456,11 @@ async def merge_videos_action(args: dict[str, Any]) -> dict[str, Any]:
     node_ids = args.get("nodeIds")
     if not isinstance(node_ids, list) or len(node_ids) < 2:
         raise ValidationError("nodeIds 至少包含 2 个视频节点")
+    raw_trim = args.get("trimSeamFrames")
+    try:
+        trim_seam_frames = max(0, min(10, int(raw_trim))) if raw_trim is not None else 0
+    except (TypeError, ValueError):
+        trim_seam_frames = 0
 
     def _run() -> dict[str, Any]:
         with db_transaction() as conn:
@@ -478,6 +483,7 @@ async def merge_videos_action(args: dict[str, Any]) -> dict[str, Any]:
                     [fp for _, fp in sources],
                     expand_home(proj["workspace_dir"]),
                     f"merged-{now_ms()}.mp4",
+                    trim_seam_frames=trim_seam_frames,
                 )
                 anchor = sources[-1][0]
                 rid = attach_produced_file(

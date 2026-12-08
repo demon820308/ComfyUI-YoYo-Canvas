@@ -18,6 +18,10 @@ __all__ = ["NODE_CLASS_MAPPINGS", "NODE_DISPLAY_NAME_MAPPINGS", "WEB_DIRECTORY"]
 
 
 def _bootstrap() -> None:
+    # Silence per-request INFO logs from httpx/httpcore during /history polling.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+
     try:
         from server import PromptServer
     except Exception as exc:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -21,7 +23,11 @@ from ..workflows import (
 from ..media.ops import extract_frames
 from . import register_action
 from .common import expand_home, get_node_row, get_project_row, req_str
-from .generation import build_video_relay_effective_prompt, collect_video_source_prompt
+from .generation import (
+    build_video_relay_effective_prompt,
+    collect_video_source_prompt,
+    parse_video_relay_config,
+)
 from .tools import collect_inputs, mark_node_failed, resolve_usable_file
 
 
@@ -41,7 +47,7 @@ async def run_workflow_node(args: dict[str, Any]) -> dict[str, Any]:
     node_id = req_str(args, "nodeId", min_len=1)
 
     def _prepare() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str, dict[str, dict[str, Any]], set[str] | None]:
-        relay_tasks: list[tuple[str, str, str]] = []
+        relay_tasks: list[tuple[str, str, float]] = []
         with db_transaction() as conn:
             node = get_node_row(conn, node_id)
             if not node or node["type"] != "workflow":
@@ -74,10 +80,27 @@ async def run_workflow_node(args: dict[str, Any]) -> dict[str, Any]:
                     vpath = resolve_usable_file(conn, proj, vid)
                     if not vpath:
                         raise RuntimeError("视频接力连入的视频文件不可用")
-                    relay_tasks.append((u["id"], vpath, out_dir))
-                    own_prompt = (u["prompt"] or u["content"] or "").strip()
+                    last_offset_sec, wrap_prompt, legacy_prompt = parse_video_relay_config(u["content"])
+                    try:
+                        no_dialogue = bool(json.loads(u["content"] or "{}").get("noDialogue", False))
+                    except Exception:
+                        no_dialogue = False
+                    relay_tasks.append((u["id"], vpath, last_offset_sec))
+                    text_parts = [
+                        (rn["prompt"] or rn["content"] or "").strip()
+                        for rn in relay_inputs
+                        if rn["type"] in ("text", "sticky-note")
+                    ]
+                    own_prompt = "\n".join(
+                        p for p in [(u["prompt"] or legacy_prompt).strip(), *text_parts] if p
+                    )
                     prev_prompt = collect_video_source_prompt(conn, vid)
-                    effective_relay = build_video_relay_effective_prompt(own_prompt, prev_prompt)
+                    effective_relay = build_video_relay_effective_prompt(
+                        own_prompt,
+                        prev_prompt,
+                        wrap_prompt=wrap_prompt,
+                        no_dialogue=no_dialogue,
+                    )
                     upstream_by_id[u["id"]] = {
                         "id": u["id"],
                         "type": u["type"],
@@ -97,9 +120,14 @@ async def run_workflow_node(args: dict[str, Any]) -> dict[str, Any]:
                         "filePath": fp,
                     }
 
-        for uid, vpath, out_dir in relay_tasks:
+        relay_dir = str(Path(tempfile.gettempdir()) / "yoyo_canvas_relay")
+        for uid, vpath, last_offset_sec in relay_tasks:
             frames = extract_frames(
-                vpath, out_dir, f"relay-{uid[:8]}-{now_ms()}", mode="last"
+                vpath,
+                relay_dir,
+                f"relay-{uid[:8]}",
+                mode="last",
+                last_offset_sec=last_offset_sec,
             )
             last_path = frames.get("lastPath")
             if not last_path:

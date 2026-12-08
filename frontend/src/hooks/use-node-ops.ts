@@ -65,11 +65,11 @@ export const NODE_DEFAULTS: Record<NodeType, { w: number; h: number; title: stri
   audio: { w: 240, h: 120, title: "音频" },
   group: { w: 380, h: 280, title: "分组" },
   "video-frames": { w: 280, h: 204, title: "视频抽帧" },
-  "video-relay": { w: 280, h: 204, title: "视频接力" },
+  "video-relay": { w: 340, h: 370, title: "视频接力" },
   "audio-extract": { w: 260, h: 150, title: "提取音频" },
   "video-compose": { w: 280, h: 196, title: "视频配乐" },
   "image-mask": { w: 280, h: 240, title: "绘制蒙版" },
-  "llm-prompt": { w: 320, h: 230, title: "AI 提示词" },
+  "llm-prompt": { w: 320, h: 268, title: "AI 提示词" },
   "sticky-note": { w: 240, h: 200, title: "便签" },
   workflow: { w: 320, h: 280, title: "Comfyui工作流" },
 };

@@ -26,7 +26,12 @@ import {
   type ReferenceInfo,
   type ToolNodeType,
 } from "../types";
-import { buildVideoRelayPreviewPrompt, isToolNodeType } from "../node-utils";
+import {
+  buildVideoRelayPreviewPrompt,
+  collectVideoRelayPromptInput,
+  isToolNodeType,
+  parseVideoRelayConfig,
+} from "../node-utils";
 import {
   readToolOptions,
   writeToolOptions,
@@ -91,7 +96,7 @@ const TOOL_HELP: Record<
     title: "AI 提示词（复用 YoYo Agent 模型）",
     steps: [
       "左边可连入图片/视频（看图反推）或文本节点（扩写润色），也可直接写指令",
-      "选择模式（反推提示词 / 扩写润色 / 自定义）后点「生成提示词」",
+      "选择模式（反推 / 扩写 / 三视图 / 技能或自定义）后点「生成提示词」",
       "完成后会在右侧自动生成一条文本卡片，可直接连线给 Comfyui 工作流节点",
     ],
     note: "直接复用右侧 YoYo Agent 里配置的模型与 API Key，无需重复配置",
@@ -232,10 +237,16 @@ export function ToolPanel({
       )}
 
       {node.type === "video-relay" ? (() => {
-        const preview = buildVideoRelayPreviewPrompt(
-          node,
-          references.map((r) => r.node),
-        );
+        const videoInput = references.find((r) => r.node.type === "video")?.node;
+        const { wrapPrompt, noDialogue } = parseVideoRelayConfig(node.content);
+        const preview = videoInput
+          ? buildVideoRelayPreviewPrompt(
+              collectVideoRelayPromptInput(node, references.map((r) => r.node)),
+              videoInput.prompt ?? "",
+              wrapPrompt,
+              noDialogue,
+            )
+          : null;
         return (
           <div className="mt-2 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
             <div className="mb-1 flex items-center gap-2">

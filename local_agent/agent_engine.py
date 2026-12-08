@@ -671,7 +671,7 @@ class LocalAgentEngine:
             parts.append(f"\nSaved user preferences:\n{mem_lines}")
 
         # Inject always-on skills and any /skill or @skill mentioned in user message
-        all_skills = self.storage.list_skills()
+        all_skills = self.storage.list_skills(scope="comfyui")
         user_content_lower = str(body.get("content") or "").lower()
         active_skills = [
             s for s in all_skills

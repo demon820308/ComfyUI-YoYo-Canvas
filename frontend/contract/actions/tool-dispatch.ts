@@ -359,12 +359,17 @@ async function runVideoComposeTool(
  * last frame without repeating the previous video's completed actions. */
 export function buildVideoRelayPrompt(
   userPrompt: string,
-  _sourcePrompt = "",
+  sourcePrompt = "",
+  wrapPrompt = false,
 ): string {
   const user = userPrompt.trim();
+  if (user && !wrapPrompt) {
+    return user;
+  }
   if (user) {
     return `紧接参考图（原视频尾帧）画面自然续接：${user}。保持人物外观、画风、光影与场景连贯一致。`;
   }
+  void sourcePrompt;
   return `紧接参考图（原视频尾帧）的画面构图、人物外观、光影色调与场景，顺畅自然地延续当前状态并继续演绎后续细微动作与镜头运动，保持画面连贯、节奏自然，不要重复前段已完成的动作，也不要突兀跳切。`;
 }
 

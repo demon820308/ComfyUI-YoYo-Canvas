@@ -1074,7 +1074,7 @@ async function openConfigModal() {
     const listEl = $("#la-skills-list");
     listEl.innerHTML = `<div style="color:#71717a;font-size:12px">加载中...</div>`;
     try {
-      const res = await api.fetchApi("/agent/skills");
+      const res = await api.fetchApi("/agent/skills?scope=comfyui");
       const data = await res.json();
       const skills = data.skills || [];
       if (!skills.length) {
