@@ -10,8 +10,7 @@ Pure local, zero-cloud infinite visual canvas plugin for ComfyUI (runs in-proces
 ## Installation (Comfy Registry / ComfyUI-Manager)
 
 - **Comfy CLI**: `comfy node install comfyui-yoyo-canvas`
-- **ComfyUI-Manager**: Search for **`ComfyUI YoYo Canvas`** and install.
-- **Optional Companion Node (for AI Prompt & Canvas Agent)**: `comfy node install comfyui-localagent` (or install **`ComfyUI LocalAgent`** via ComfyUI-Manager).
+- **ComfyUI-Manager**: Search for **`ComfyUI YoYo Canvas`** and install (YoYo Agent with OpenAI/Anthropic LLM & Skills is now built in—no separate plugin required).
 
 ---
 

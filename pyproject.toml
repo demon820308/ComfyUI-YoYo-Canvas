@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-yoyo-canvas"
-description = "Pure local infinite visual canvas plugin for ComfyUI (zero cloud/Muse dependencies) with workflow nodes and FFmpeg/Pillow media tools."
+description = "Pure local infinite visual canvas plugin for ComfyUI with built-in YoYo Agent (OpenAI/Anthropic LLM & Skills), workflow nodes, and FFmpeg/Pillow media tools."
 version = "1.0.0"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -10,6 +10,7 @@ dependencies = [
     "httpx>=0.25",
     "Pillow>=10.0",
     "numpy>=1.24",
+    "pycrdt>=0.12",
 ]
 classifiers = ["Operating System :: OS Independent"]
 

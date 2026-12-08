@@ -36,6 +36,13 @@ def _bootstrap() -> None:
     except Exception as exc:
         logger.exception("[ComfyUI-YoYo-Canvas] Failed to initialize plugin (ComfyUI unaffected): %s", exc)
 
+    try:
+        from .local_agent import register_local_agent
+
+        register_local_agent(server)
+    except Exception as exc:
+        logger.exception("[ComfyUI-YoYo-Canvas] Failed to initialize built-in YoYo Agent: %s", exc)
+
 
 if __package__:
     _bootstrap()
