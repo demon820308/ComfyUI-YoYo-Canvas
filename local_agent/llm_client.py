@@ -346,7 +346,7 @@ async def _stream_anthropic(
     for k, v in (profile.get("extra_headers") or {}).items():
         headers[str(k)] = str(v)
 
-    max_tokens = int(profile.get("max_tokens") or 8192)
+    max_tokens = int(profile.get("max_tokens") or 16384)
     payload: dict[str, Any] = {
         "model": profile.get("model") or "claude-sonnet-4-20250514",
         "max_tokens": max_tokens,
@@ -380,100 +380,110 @@ async def _stream_anthropic(
     }
 
     async with httpx.AsyncClient(timeout=httpx.Timeout(connect=30.0, read=180.0, write=30.0, pool=30.0)) as client:
-        async with client.stream("POST", url, headers=headers, json=payload) as resp:
-            if resp.status_code >= 400:
-                body = (await resp.aread()).decode("utf-8", errors="replace")
-                raise RuntimeError(f"Anthropic API error {resp.status_code}: {body[:500]}")
+        for attempt in range(2):
+            async with client.stream("POST", url, headers=headers, json=payload) as resp:
+                if resp.status_code >= 400:
+                    body = (await resp.aread()).decode("utf-8", errors="replace")
+                    if (
+                        attempt == 0
+                        and resp.status_code == 400
+                        and "thinking" in payload
+                        and ("adaptive thinking" in body or "thinking.type" in body)
+                    ):
+                        payload = {k: v for k, v in payload.items() if k != "thinking"}
+                        continue
+                    raise RuntimeError(f"Anthropic API error {resp.status_code}: {body[:500]}")
 
-            async for line in resp.aiter_lines():
-                if cancel_event and cancel_event.is_set():
-                    raise asyncio.CancelledError()
-                if not line or not line.startswith("data:"):
-                    continue
-                data_str = line[5:].strip()
-                if not data_str or data_str == "[DONE]":
-                    continue
-                try:
-                    ev = json.loads(data_str)
-                except json.JSONDecodeError:
-                    continue
+                async for line in resp.aiter_lines():
+                    if cancel_event and cancel_event.is_set():
+                        raise asyncio.CancelledError()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if not data_str or data_str == "[DONE]":
+                        continue
+                    try:
+                        ev = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
 
-                ev_type = ev.get("type")
-                if ev_type == "message_start":
-                    u = (ev.get("message") or {}).get("usage") or {}
-                    usage["input_tokens"] = int(u.get("input_tokens") or 0)
-                    usage["cache_read_input_tokens"] = int(u.get("cache_read_input_tokens") or 0)
-                    usage["cache_creation_input_tokens"] = int(u.get("cache_creation_input_tokens") or 0)
-                elif ev_type == "message_delta":
-                    u = ev.get("usage") or {}
-                    if "output_tokens" in u:
-                        usage["output_tokens"] = int(u["output_tokens"] or 0)
-                elif ev_type == "content_block_start":
-                    idx = int(ev.get("index", 0))
-                    blk = ev.get("content_block") or {}
-                    active_blocks[idx] = {
-                        "type": blk.get("type"),
-                        "id": blk.get("id", ""),
-                        "name": blk.get("name", ""),
-                        "input_json": "",
-                        "thinking": blk.get("thinking", ""),
-                        "signature": blk.get("signature", ""),
-                        "data": blk.get("data", ""),
-                    }
-                elif ev_type == "content_block_delta":
-                    idx = int(ev.get("index", 0))
-                    delta = ev.get("delta") or {}
-                    d_type = delta.get("type")
-                    if d_type == "thinking_delta" and delta.get("thinking"):
-                        if idx in active_blocks:
-                            active_blocks[idx]["thinking"] += delta["thinking"]
-                        yield StreamEvent(kind="thinking_delta", text=delta["thinking"])
-                    elif d_type == "signature_delta" and delta.get("signature"):
-                        if idx in active_blocks:
-                            active_blocks[idx]["signature"] += delta["signature"]
-                    elif d_type == "text_delta" and delta.get("text"):
-                        yield StreamEvent(kind="text_delta", text=delta["text"])
-                    elif d_type == "input_json_delta" and idx in active_blocks:
-                        active_blocks[idx]["input_json"] += delta.get("partial_json", "")
-                elif ev_type == "content_block_stop":
-                    idx = int(ev.get("index", 0))
-                    blk = active_blocks.pop(idx, None)
-                    if blk and blk["type"] == "thinking" and blk.get("signature"):
-                        yield StreamEvent(
-                            kind="thinking_block",
-                            thinking_block={
-                                "type": "thinking",
-                                "thinking": blk["thinking"],
-                                "signature": blk["signature"],
-                            },
-                        )
-                    elif blk and blk["type"] == "redacted_thinking" and blk.get("data"):
-                        yield StreamEvent(
-                            kind="thinking_block",
-                            thinking_block={
-                                "type": "redacted_thinking",
-                                "data": blk["data"],
-                            },
-                        )
-                    elif blk and blk["type"] == "tool_use":
-                        raw = blk["input_json"].strip() or "{}"
-                        try:
-                            parsed = json.loads(raw)
-                            if not isinstance(parsed, dict):
-                                parsed = {"value": parsed}
-                        except json.JSONDecodeError:
-                            parsed = {"_raw": raw}
-                        yield StreamEvent(
-                            kind="tool_call",
-                            tool_call=ToolCallChunk(
-                                id=blk["id"] or f"toolu_{idx}",
-                                name=blk["name"],
-                                arguments=parsed,
-                            ),
-                        )
-                elif ev_type == "error":
-                    err = ev.get("error") or {}
-                    raise RuntimeError(f"Anthropic stream error: {err.get('message') or ev}")
+                    ev_type = ev.get("type")
+                    if ev_type == "message_start":
+                        u = (ev.get("message") or {}).get("usage") or {}
+                        usage["input_tokens"] = int(u.get("input_tokens") or 0)
+                        usage["cache_read_input_tokens"] = int(u.get("cache_read_input_tokens") or 0)
+                        usage["cache_creation_input_tokens"] = int(u.get("cache_creation_input_tokens") or 0)
+                    elif ev_type == "message_delta":
+                        u = ev.get("usage") or {}
+                        if "output_tokens" in u:
+                            usage["output_tokens"] = int(u["output_tokens"] or 0)
+                    elif ev_type == "content_block_start":
+                        idx = int(ev.get("index", 0))
+                        blk = ev.get("content_block") or {}
+                        active_blocks[idx] = {
+                            "type": blk.get("type"),
+                            "id": blk.get("id", ""),
+                            "name": blk.get("name", ""),
+                            "input_json": "",
+                            "thinking": blk.get("thinking", ""),
+                            "signature": blk.get("signature", ""),
+                            "data": blk.get("data", ""),
+                        }
+                    elif ev_type == "content_block_delta":
+                        idx = int(ev.get("index", 0))
+                        delta = ev.get("delta") or {}
+                        d_type = delta.get("type")
+                        if d_type == "thinking_delta" and delta.get("thinking"):
+                            if idx in active_blocks:
+                                active_blocks[idx]["thinking"] += delta["thinking"]
+                            yield StreamEvent(kind="thinking_delta", text=delta["thinking"])
+                        elif d_type == "signature_delta" and delta.get("signature"):
+                            if idx in active_blocks:
+                                active_blocks[idx]["signature"] += delta["signature"]
+                        elif d_type == "text_delta" and delta.get("text"):
+                            yield StreamEvent(kind="text_delta", text=delta["text"])
+                        elif d_type == "input_json_delta" and idx in active_blocks:
+                            active_blocks[idx]["input_json"] += delta.get("partial_json", "")
+                    elif ev_type == "content_block_stop":
+                        idx = int(ev.get("index", 0))
+                        blk = active_blocks.pop(idx, None)
+                        if blk and blk["type"] == "thinking" and blk.get("signature"):
+                            yield StreamEvent(
+                                kind="thinking_block",
+                                thinking_block={
+                                    "type": "thinking",
+                                    "thinking": blk["thinking"],
+                                    "signature": blk["signature"],
+                                },
+                            )
+                        elif blk and blk["type"] == "redacted_thinking" and blk.get("data"):
+                            yield StreamEvent(
+                                kind="thinking_block",
+                                thinking_block={
+                                    "type": "redacted_thinking",
+                                    "data": blk["data"],
+                                },
+                            )
+                        elif blk and blk["type"] == "tool_use":
+                            raw = blk["input_json"].strip() or "{}"
+                            try:
+                                parsed = json.loads(raw)
+                                if not isinstance(parsed, dict):
+                                    parsed = {"value": parsed}
+                            except json.JSONDecodeError:
+                                parsed = {"_raw": raw}
+                            yield StreamEvent(
+                                kind="tool_call",
+                                tool_call=ToolCallChunk(
+                                    id=blk["id"] or f"toolu_{idx}",
+                                    name=blk["name"],
+                                    arguments=parsed,
+                                ),
+                            )
+                    elif ev_type == "error":
+                        err = ev.get("error") or {}
+                        raise RuntimeError(f"Anthropic stream error: {err.get('message') or ev}")
+                break
 
     usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
     yield StreamEvent(kind="usage", usage=usage)
@@ -521,8 +531,11 @@ async def fetch_models(profile: dict[str, Any]) -> list[str]:
 async def test_profile_connection(profile: dict[str, Any]) -> dict[str, Any]:
     """Quick non-tool ping to verify API key, base URL, and model."""
     chunks: list[str] = []
+    thinking_on = bool(profile.get("thinking_enabled"))
+    budget = int(profile.get("thinking_budget") or 1024)
+    ping_max_tokens = max(32, budget + 256) if thinking_on else 32
     async for ev in stream_llm(
-        profile={**profile, "max_tokens": 32, "thinking_enabled": False},
+        profile={**profile, "max_tokens": ping_max_tokens},
         system_prompt="Reply with OK.",
         messages=[{"role": "user", "text": "Say OK"}],
         tools=[],

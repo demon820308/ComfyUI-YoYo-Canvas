@@ -223,7 +223,10 @@ export function ToolNodeBody({
         if (!r.ok) return null;
         return (await r.json()) as {
           active_profile?: string;
-          profiles?: Record<string, { name?: string; model?: string; provider?: string }>;
+          profiles?: Record<
+            string,
+            { name?: string; model?: string; provider?: string; selected_models?: string[] }
+          >;
         };
       } catch {
         return null;
@@ -636,12 +639,24 @@ export function ToolNodeBody({
             });
           };
           const profileEntries = Object.entries(localAgentCfg?.profiles ?? {});
+          const modelChoices = profileEntries.flatMap(([id, p]) => {
+            const models =
+              Array.isArray(p.selected_models) && p.selected_models.length > 0
+                ? p.selected_models
+                : [p.model || ""];
+            return models.map((m) => {
+              const value = models.length === 1 && !p.selected_models?.length ? id : m ? `${id}::${m}` : id;
+              const baseLabel = p.name || m || id;
+              const label = m && p.name && p.name !== m ? `${p.name} (${m})` : baseLabel;
+              return { value, label, pid: id, model: m };
+            });
+          });
+          const activePid = localAgentCfg?.active_profile || profileEntries[0]?.[0] || "";
           const effectiveProfileId =
-            profileId && localAgentCfg?.profiles?.[profileId]
+            (profileId && modelChoices.some((c) => c.value === profileId)
               ? profileId
-              : localAgentCfg?.active_profile && localAgentCfg?.profiles?.[localAgentCfg.active_profile]
-                ? localAgentCfg.active_profile
-                : profileEntries[0]?.[0] ?? "";
+              : profileId && modelChoices.find((c) => c.pid === profileId)?.value) ??
+            (modelChoices.find((c) => c.pid === activePid)?.value || modelChoices[0]?.value || "");
           const skills = localAgentSkills ?? [];
           return (
             <>
@@ -677,7 +692,7 @@ export function ToolNodeBody({
                   {imgCount > 0 || txtCount > 0 ? `已连 ${imgCount}图 ${txtCount}文` : "无上游输入"}
                 </span>
               </div>
-              {profileEntries.length > 0 ? (
+              {modelChoices.length > 0 ? (
                 <select
                   value={effectiveProfileId}
                   onPointerDown={stopPd}
@@ -685,10 +700,9 @@ export function ToolNodeBody({
                   className="w-full rounded border border-[var(--border)] bg-[var(--surface-2)] px-1.5 py-0.5 text-[11px] text-[var(--text)]"
                   aria-label="选择模型"
                 >
-                  {profileEntries.map(([id, p]) => (
-                    <option key={id} value={id}>
-                      {p.name || p.model || id}
-                      {p.model && p.name && p.name !== p.model ? ` (${p.model})` : ""}
+                  {modelChoices.map((c) => (
+                    <option key={c.value} value={c.value}>
+                      {c.label}
                     </option>
                   ))}
                 </select>

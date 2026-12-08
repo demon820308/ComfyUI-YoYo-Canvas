@@ -450,26 +450,34 @@ async function toggleModelMenu(anchorBtn) {
   menu.setAttribute("translate", "no");
 
   for (const [id, p] of Object.entries(cfg.profiles)) {
-    const item = document.createElement("button");
-    item.type = "button";
-    item.className = "la-model-menu-item" + (id === cfg.active_profile ? " active" : "");
-    item.innerHTML = `
-      <div style="min-width:0;flex:1">
-        <div style="font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name || id)}</div>
-        <div class="la-model-menu-sub">${escapeHtml(p.model || "未设置模型")} · ${escapeHtml(p.provider || "openai")}</div>
-      </div>
-      <span>${id === cfg.active_profile ? "✓" : ""}</span>
-    `;
-    item.addEventListener("click", async () => {
-      cfg.active_profile = id;
-      closeModelMenu();
-      try {
-        await saveAgentConfig(cfg);
-      } catch (e) {
-        alert("切换模型失败: " + e.message);
-      }
-    });
-    menu.appendChild(item);
+    const models =
+      Array.isArray(p.selected_models) && p.selected_models.length > 0
+        ? p.selected_models
+        : [p.model || ""];
+    for (const m of models) {
+      const isCur = id === cfg.active_profile && m === (p.model || "");
+      const item = document.createElement("button");
+      item.type = "button";
+      item.className = "la-model-menu-item" + (isCur ? " active" : "");
+      item.innerHTML = `
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(p.name || id)}</div>
+          <div class="la-model-menu-sub">${escapeHtml(m || "未设置模型")} · ${escapeHtml(p.provider || "openai")}</div>
+        </div>
+        <span>${isCur ? "✓" : ""}</span>
+      `;
+      item.addEventListener("click", async () => {
+        cfg.active_profile = id;
+        if (m) p.model = m;
+        closeModelMenu();
+        try {
+          await saveAgentConfig(cfg);
+        } catch (e) {
+          alert("切换模型失败: " + e.message);
+        }
+      });
+      menu.appendChild(item);
+    }
   }
 
   const div = document.createElement("div");
@@ -583,6 +591,13 @@ async function openConfigModal() {
           </div>
         </div>
       </div>
+      <div id="la-selected-models-wrap" class="la-row" style="display:none;margin-top:-6px">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:#a1a1aa">
+          <span>勾选常用模型（可多选，用于快捷切换）</span>
+          <span id="la-selected-models-count"></span>
+        </div>
+        <div id="la-selected-models-box" style="max-height:110px;overflow-y:auto;border:1px solid #3f3f46;border-radius:6px;background:#141418;padding:4px"></div>
+      </div>
       <div class="la-grid-2">
         <div class="la-row">
           <label>Max Tokens</label>
@@ -651,6 +666,13 @@ async function openConfigModal() {
           </div>
         </div>
       </div>
+      <div id="la-selected-models-wrap" class="la-row" style="display:none;margin-top:-6px">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:#a1a1aa">
+          <span>勾选常用模型（可多选，用于快捷切换）</span>
+          <span id="la-selected-models-count"></span>
+        </div>
+        <div id="la-selected-models-box" style="max-height:110px;overflow-y:auto;border:1px solid #3f3f46;border-radius:6px;background:#141418;padding:4px"></div>
+      </div>
 
       <div id="la-pane-memories" class="la-tab-pane">
         <div id="la-memories-list" style="margin-bottom:12px"></div>
@@ -670,6 +692,13 @@ async function openConfigModal() {
             <button id="la-mem-save" type="button" class="la-btn la-btn-primary">添加 / 更新记忆</button>
           </div>
         </div>
+      </div>
+      <div id="la-selected-models-wrap" class="la-row" style="display:none;margin-top:-6px">
+        <div style="display:flex;justify-content:space-between;font-size:11px;color:#a1a1aa">
+          <span>勾选常用模型（可多选，用于快捷切换）</span>
+          <span id="la-selected-models-count"></span>
+        </div>
+        <div id="la-selected-models-box" style="max-height:110px;overflow-y:auto;border:1px solid #3f3f46;border-radius:6px;background:#141418;padding:4px"></div>
       </div>
     </div>
   `;
@@ -703,7 +732,7 @@ async function openConfigModal() {
     $("#la-base-url").value = p.base_url || "";
     $("#la-api-key").value = p.api_key || "";
     $("#la-model").value = p.model || "";
-    $("#la-max-tokens").value = p.max_tokens ?? 8192;
+    $("#la-max-tokens").value = p.max_tokens ?? 16384;
     $("#la-temperature").value = p.temperature ?? 0.3;
     $("#la-thinking-enabled").checked = Boolean(p.thinking_enabled);
     $("#la-thinking-budget").value = p.thinking_budget ?? 4096;
@@ -711,6 +740,7 @@ async function openConfigModal() {
     $("#la-anthropic-extra").style.display = p.provider === "anthropic" ? "grid" : "none";
     syncThinkingUi();
     closeModelDropdown();
+    renderSelectedModelsBox();
   }
 
   function syncThinkingUi() {
@@ -727,6 +757,66 @@ async function openConfigModal() {
   function getAvailableModels() {
     const p = cfg.profiles[currentId];
     return Array.isArray(p?.available_models) ? p.available_models : [];
+  }
+
+  function renderSelectedModelsBox() {
+    const wrap = $("#la-selected-models-wrap");
+    const box = $("#la-selected-models-box");
+    const countEl = $("#la-selected-models-count");
+    const p = cfg.profiles[currentId];
+    const avail = getAvailableModels();
+    if (!p || avail.length === 0) {
+      wrap.style.display = "none";
+      box.innerHTML = "";
+      return;
+    }
+    wrap.style.display = "block";
+    const curSelected = Array.isArray(p.selected_models)
+      ? p.selected_models
+      : p.model
+        ? [p.model]
+        : [];
+    countEl.textContent = `已选 ${curSelected.length} 个`;
+    box.innerHTML = "";
+    for (const m of avail) {
+      const checked = curSelected.includes(m);
+      const row = document.createElement("label");
+      row.style.cssText = "display:flex;align-items:center;gap:6px;padding:3px 6px;border-radius:4px;cursor:pointer;font-size:12px;color:#e4e4e7";
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = checked;
+      cb.addEventListener("change", () => {
+        const prev = Array.isArray(p.selected_models)
+          ? p.selected_models
+          : p.model
+            ? [p.model]
+            : [];
+        const next = cb.checked
+          ? Array.from(new Set([...prev, m]))
+          : prev.filter((x) => x !== m);
+        p.selected_models = next;
+        if (cb.checked && !modelInput.value.trim()) {
+          modelInput.value = m;
+          p.model = m;
+        } else if (!cb.checked && modelInput.value.trim() === m) {
+          modelInput.value = next[0] || "";
+          p.model = next[0] || "";
+        }
+        renderSelectedModelsBox();
+      });
+      const txt = document.createElement("span");
+      txt.style.cssText = "flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      txt.textContent = m;
+      row.appendChild(cb);
+      row.appendChild(txt);
+      if (modelInput.value.trim() === m) {
+        const badge = document.createElement("span");
+        badge.style.cssText = "font-size:10px;color:#fbbf24;flex-shrink:0";
+        badge.textContent = "默认";
+        row.appendChild(badge);
+      }
+      box.appendChild(row);
+    }
   }
 
   function closeModelDropdown() {
@@ -790,7 +880,7 @@ async function openConfigModal() {
     p.base_url = $("#la-base-url").value.trim();
     p.api_key = $("#la-api-key").value.trim();
     p.model = $("#la-model").value.trim();
-    p.max_tokens = Number($("#la-max-tokens").value) || 8192;
+    p.max_tokens = Number($("#la-max-tokens").value) || 16384;
     const tempRaw = $("#la-temperature").value.trim();
     const tempNum = Number(tempRaw);
     if (tempRaw !== "" && Number.isFinite(tempNum)) {
@@ -861,6 +951,7 @@ async function openConfigModal() {
         modelInput.value = models[0];
       }
       renderModelDropdown("");
+      renderSelectedModelsBox();
       setStatus(`已获取 ${models.length} 个模型（点击输入框或 ▾ 可随时查看全部）`, "ok");
     } catch (e) {
       setStatus(`获取模型出错: ${e}`, "err");
@@ -868,6 +959,40 @@ async function openConfigModal() {
       btn.disabled = false;
     }
   });
+
+  let autoFetchTimer = null;
+  let lastAutoFetchKey = "";
+  const scheduleAutoFetchModels = () => {
+    clearTimeout(autoFetchTimer);
+    const urlVal = $("#la-base-url").value.trim();
+    const keyVal = $("#la-api-key").value.trim();
+    if (!urlVal || !keyVal) return;
+    const key = `${currentId}|${$("#la-provider").value}|${urlVal}|${keyVal}`;
+    if (key === lastAutoFetchKey) return;
+    autoFetchTimer = setTimeout(async () => {
+      lastAutoFetchKey = key;
+      syncCurrentFromForm();
+      try {
+        const res = await api.fetchApi("/local_agent/models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile_id: currentId, profile: cfg.profiles[currentId] }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok && Array.isArray(data.models) && data.models.length > 0) {
+          cfg.profiles[currentId].available_models = data.models;
+          if (!modelInput.value) modelInput.value = data.models[0];
+          renderModelDropdown("");
+          renderSelectedModelsBox();
+          setStatus(`已自动拉取 ${data.models.length} 个模型`, "ok");
+        }
+      } catch {
+        // ignore silent auto-fetch failure
+      }
+    }, 600);
+  };
+  $("#la-base-url").addEventListener("input", scheduleAutoFetchModels);
+  $("#la-api-key").addEventListener("input", scheduleAutoFetchModels);
 
   $("#la-add-profile").addEventListener("click", () => {
     syncCurrentFromForm();
@@ -878,7 +1003,7 @@ async function openConfigModal() {
       base_url: "https://api.openai.com/v1",
       api_key: "",
       model: "",
-      max_tokens: 8192,
+      max_tokens: 16384,
       temperature: 0.3,
       extra_headers: {},
     };

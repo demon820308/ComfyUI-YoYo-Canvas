@@ -69,7 +69,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "base_url": "https://api.openai.com/v1",
             "api_key": "",
             "model": "gpt-4o",
-            "max_tokens": 8192,
+            "max_tokens": 16384,
             "temperature": 0.3,
             "extra_headers": {},
         },
@@ -79,7 +79,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
             "base_url": "https://api.anthropic.com",
             "api_key": "",
             "model": "claude-sonnet-4-20250514",
-            "max_tokens": 8192,
+            "max_tokens": 16384,
             "temperature": 1.0,
             "thinking_enabled": True,
             "thinking_budget": 4096,
@@ -178,3 +178,18 @@ def get_active_profile(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
     if active_id in profiles:
         return copy.deepcopy(profiles[active_id])
     return copy.deepcopy(next(iter(profiles.values())))
+
+
+def resolve_profile_by_ref(cfg: dict[str, Any], profile_ref: str) -> dict[str, Any]:
+    """Resolve a profile by `id` or `id::model_name` override."""
+    ref = (profile_ref or "").strip()
+    pid, sep, model_override = ref.partition("::")
+    profiles = cfg.get("profiles") if isinstance(cfg.get("profiles"), dict) else {}
+    profile = profiles.get(pid) if pid else None
+    if not isinstance(profile, dict):
+        profile = get_active_profile(cfg)
+    else:
+        profile = copy.deepcopy(profile)
+    if sep and model_override.strip():
+        profile["model"] = model_override.strip()
+    return profile

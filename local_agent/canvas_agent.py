@@ -20,7 +20,7 @@ from typing import Any, AsyncGenerator
 
 import httpx
 
-from .config import DATA_DIR, get_active_profile, load_config
+from .config import DATA_DIR, get_active_profile, load_config, resolve_profile_by_ref
 from .llm_client import ToolCallChunk, stream_llm
 
 CANVAS_DB_PATH = Path(DATA_DIR) / "canvas_agent.db"
@@ -674,10 +674,7 @@ async def stream_canvas_agent_turn(
 ) -> AsyncGenerator[dict[str, Any], None]:
     """Run one multi-tool turn for Canvas Agent, yielding SSE event dicts."""
     cfg = load_config()
-    profiles_map = cfg.get("profiles") if isinstance(cfg.get("profiles"), dict) else {}
-    profile = profiles_map.get(profile_id) if profile_id else None
-    if not isinstance(profile, dict):
-        profile = get_active_profile(cfg)
+    profile = resolve_profile_by_ref(cfg, profile_id)
     if (
         not profile.get("api_key")
         and "localhost" not in str(profile.get("base_url", ""))

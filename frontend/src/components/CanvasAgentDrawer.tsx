@@ -44,6 +44,7 @@ type ModelProfile = {
   thinking_enabled?: boolean;
   thinking_budget?: number;
   available_models?: string[];
+  selected_models?: string[];
   extra_headers?: Record<string, string>;
 };
 
@@ -264,6 +265,7 @@ export function CanvasAgentDrawer({
   const wfInputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const skipFetchThreadRef = useRef<string | null>(null);
+  const lastAutoFetchKeyRef = useRef<string>("");
 
   const { data: agentCfg, isError: cfgError } = useQuery({
     queryKey: ["local-agent-config"],
@@ -684,13 +686,67 @@ export function CanvasAgentDrawer({
     }
   };
 
+  const autoFetchEditingProfile = editingPid
+    ? draftConfig?.profiles?.[editingPid]
+    : Object.values(draftConfig?.profiles ?? {})[0];
+
+  useEffect(() => {
+    if (!open || !showSettings || !editingPid || !autoFetchEditingProfile) return;
+    const baseUrl = (autoFetchEditingProfile.base_url ?? "").trim();
+    const apiKey = (autoFetchEditingProfile.api_key ?? "").trim();
+    if (!baseUrl || !apiKey) return;
+    const fetchKey = `${editingPid}|${autoFetchEditingProfile.provider}|${baseUrl}|${apiKey}`;
+    if (lastAutoFetchKeyRef.current === fetchKey) return;
+
+    const timer = window.setTimeout(async () => {
+      lastAutoFetchKeyRef.current = fetchKey;
+      try {
+        const r = await fetch("/local_agent/models", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ profile: autoFetchEditingProfile, profile_id: editingPid }),
+        });
+        const d = (await r.json()) as { ok?: boolean; models?: string[] };
+        if (d.ok && Array.isArray(d.models) && d.models.length > 0) {
+          setFetchedModels(d.models);
+          setDraftConfig((prev) => {
+            if (!prev || !prev.profiles[editingPid]) return prev;
+            const cur = prev.profiles[editingPid];
+            return {
+              ...prev,
+              profiles: {
+                ...prev.profiles,
+                [editingPid]: {
+                  ...cur,
+                  available_models: d.models,
+                  model: cur.model || d.models![0],
+                },
+              },
+            };
+          });
+        }
+      } catch {
+        // ignore silent auto-fetch failure
+      }
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [
+    open,
+    showSettings,
+    editingPid,
+    autoFetchEditingProfile?.provider,
+    autoFetchEditingProfile?.base_url,
+    autoFetchEditingProfile?.api_key,
+  ]);
+
   if (!open) return null;
 
   const profilesMap = agentCfg?.profiles ?? {};
   const profileEntries = Object.entries(profilesMap);
   const activeProfileKey = selectedProfileId || agentCfg?.active_profile || profileEntries[0]?.[0] || "";
-  const activeProfileObj = profilesMap[activeProfileKey];
-  const activeModelLabel = activeProfileObj?.model || activeProfileObj?.name || "选择模型";
+  const [activePid, activeModelOverride] = activeProfileKey.split("::");
+  const activeProfileObj = profilesMap[activePid];
+  const activeModelLabel = activeModelOverride || activeProfileObj?.model || activeProfileObj?.name || "选择模型";
 
   const draftProfilesMap = draftConfig?.profiles ?? {};
   const draftProfileEntries = Object.entries(draftProfilesMap);
@@ -846,7 +902,7 @@ export function CanvasAgentDrawer({
                           base_url: "https://api.openai.com/v1",
                           api_key: "",
                           model: "gpt-4o",
-                          max_tokens: 8192,
+                          max_tokens: 16384,
                           temperature: 0.3,
                           thinking_enabled: false,
                           thinking_budget: 4096,
@@ -967,20 +1023,48 @@ export function CanvasAgentDrawer({
                       className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[var(--text)]"
                     />
                     {(fetchedModels.length > 0 ? fetchedModels : editingProfile.available_models ?? []).length > 0 ? (
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          if (e.target.value) updateEditingProfile({ model: e.target.value });
-                        }}
-                        className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[var(--text)]"
-                      >
-                        <option value="">从可用列表中快速选择…</option>
-                        {(fetchedModels.length > 0 ? fetchedModels : editingProfile.available_models ?? []).map((m) => (
-                          <option key={m} value={m}>
-                            {m}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10px] text-[var(--dim)]">
+                          <span>勾选常用模型（可多选，用于快捷切换）</span>
+                          <span>
+                            已选 {(editingProfile.selected_models ?? (editingProfile.model ? [editingProfile.model] : [])).length} 个
+                          </span>
+                        </div>
+                        <div className="max-h-36 space-y-0.5 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--surface)] p-1">
+                          {(fetchedModels.length > 0 ? fetchedModels : editingProfile.available_models ?? []).map((m) => {
+                            const curSelected =
+                              editingProfile.selected_models ?? (editingProfile.model ? [editingProfile.model] : []);
+                            const checked = curSelected.includes(m);
+                            return (
+                              <label
+                                key={m}
+                                className="flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] hover:bg-[var(--hover)]"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const next = checked
+                                      ? curSelected.filter((x) => x !== m)
+                                      : [...curSelected, m];
+                                    const nextModel =
+                                      !checked && !editingProfile.model
+                                        ? m
+                                        : checked && editingProfile.model === m
+                                          ? next[0] ?? ""
+                                          : editingProfile.model;
+                                    updateEditingProfile({ selected_models: next, model: nextModel });
+                                  }}
+                                />
+                                <span className="min-w-0 flex-1 truncate">{m}</span>
+                                {editingProfile.model === m ? (
+                                  <span className="shrink-0 text-[10px] text-[var(--accent)]">默认</span>
+                                ) : null}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
                     ) : null}
                   </div>
 
@@ -989,8 +1073,8 @@ export function CanvasAgentDrawer({
                       <span className="text-[var(--dim)]">Max Tokens</span>
                       <input
                         type="number"
-                        value={editingProfile.max_tokens ?? 8192}
-                        onChange={(e) => updateEditingProfile({ max_tokens: Number(e.target.value) || 8192 })}
+                        value={editingProfile.max_tokens ?? 16384}
+                        onChange={(e) => updateEditingProfile({ max_tokens: Number(e.target.value) || 16384 })}
                         className="w-full rounded-md border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[var(--text)]"
                       />
                     </label>
@@ -1565,29 +1649,38 @@ export function CanvasAgentDrawer({
             {modelMenuOpen ? (
               <div className="absolute right-2.5 bottom-full mb-1.5 w-64 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-1.5 shadow-xl">
                 <div className="max-h-56 space-y-0.5 overflow-y-auto">
-                  {profileEntries.map(([id, p]) => {
-                    const isCur = id === activeProfileKey;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedProfileId(id);
-                          setModelMenuOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] hover:bg-[var(--hover)] ${
-                          isCur ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "text-[var(--text)]"
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">{p.name || id}</p>
-                          <p className="truncate text-[10px] text-[var(--dim)]">
-                            {p.model || "未设置模型"} · {p.provider || "openai"}
-                          </p>
-                        </div>
-                        {isCur ? <IconCheck size={12} className="shrink-0" /> : null}
-                      </button>
-                    );
+                  {profileEntries.flatMap(([id, p]) => {
+                    const models =
+                      Array.isArray(p.selected_models) && p.selected_models.length > 0
+                        ? p.selected_models
+                        : [p.model || ""];
+                    return models.map((m) => {
+                      const ref = models.length === 1 && !p.selected_models?.length ? id : m ? `${id}::${m}` : id;
+                      const isCur =
+                        activeProfileKey === ref ||
+                        (!activeProfileKey.includes("::") && activePid === id && m === (p.model || ""));
+                      return (
+                        <button
+                          key={`${id}::${m}`}
+                          type="button"
+                          onClick={() => {
+                            setSelectedProfileId(ref);
+                            setModelMenuOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] hover:bg-[var(--hover)] ${
+                            isCur ? "bg-[var(--accent-soft)] text-[var(--accent)]" : "text-[var(--text)]"
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">{p.name || id}</p>
+                            <p className="truncate text-[10px] text-[var(--dim)]">
+                              {m || "未设置模型"} · {p.provider || "openai"}
+                            </p>
+                          </div>
+                          {isCur ? <IconCheck size={12} className="shrink-0" /> : null}
+                        </button>
+                      );
+                    });
                   })}
                 </div>
                 <div className="mt-1 border-t border-[var(--border)] pt-1">

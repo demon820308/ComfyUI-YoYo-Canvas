@@ -16,7 +16,7 @@ from aiohttp import web
 from .agent_engine import LocalAgentEngine
 from .canvas_agent import CanvasAgentStorage, resolve_canvas_ask, stream_canvas_agent_turn
 from .comfy_tools import list_local_workflows, read_local_workflow
-from .config import get_active_profile, load_config, mask_config, save_config, unmask_profile
+from .config import get_active_profile, load_config, mask_config, resolve_profile_by_ref, save_config, unmask_profile
 from .llm_client import fetch_models, stream_llm, test_profile_connection
 
 LOCAL_USER_ID = "local-user"
@@ -284,10 +284,7 @@ def register_routes(routes: web.RouteTableDef, engine: LocalAgentEngine) -> None
             body = await request.json()
             cfg = load_config()
             req_profile_id = str(body.get("profile_id") or "").strip()
-            profiles_map = cfg.get("profiles") if isinstance(cfg.get("profiles"), dict) else {}
-            profile = profiles_map.get(req_profile_id) if req_profile_id else None
-            if not isinstance(profile, dict):
-                profile = get_active_profile(cfg)
+            profile = resolve_profile_by_ref(cfg, req_profile_id)
             if (
                 not profile.get("api_key")
                 and "localhost" not in str(profile.get("base_url", ""))
