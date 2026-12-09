@@ -621,15 +621,15 @@ async def run_tool_node(args: dict[str, Any]) -> dict[str, Any]:
                     grid_auto=ga,
                 )
             elif ntype == "audio-extract":
-                apath_out = extract_audio(vpath, out_dir, f"audio-{tag}.mp3")
+                apath_out = extract_audio(vpath, out_dir, f"audio-{tag}-{now_ms()}.mp3")
             elif ntype == "video-compose":
-                cpath = compose_video(vpath, apath, out_dir, f"composed-{tag}.mp4", loop_audio=loop_audio)
+                cpath = compose_video(vpath, apath, out_dir, f"composed-{tag}-{now_ms()}.mp4", loop_audio=loop_audio)
             elif ntype == "video-relay":
                 relay_dir = str(Path(tempfile.gettempdir()) / "yoyo_canvas_relay")
                 frames = extract_frames(
                     vpath,
                     relay_dir,
-                    f"relay-{tag}",
+                    f"relay-{tag}-{now_ms()}",
                     mode="last",
                     last_offset_sec=relay_offset,
                 )

@@ -62,6 +62,8 @@ class YoYoLiteInputImage:
     RETURN_NAMES = ("IMAGE", "MASK")
     FUNCTION = "load"
 
+    DESCRIPTION = "YoYo 画布图片输入标记节点（支持自动接收画布图片与 Alpha 遮罩）"
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
         return {
@@ -70,6 +72,21 @@ class YoYoLiteInputImage:
                 "image": (_list_input_images(), {"image_upload": True}),
             }
         }
+
+    @classmethod
+    def VALIDATE_INPUTS(cls, name: str, image: str) -> bool | str:
+        if not image:
+            return "请选择或上传图片"
+        try:
+            import folder_paths  # type: ignore
+
+            if folder_paths.exists_annotated_filepath(image):
+                return True
+        except Exception:
+            pass
+        if _resolve_input_file(image).is_file():
+            return True
+        return f"找不到图片文件：{image}"
 
     @classmethod
     def IS_CHANGED(cls, name: str, image: str) -> str:
@@ -85,8 +102,12 @@ class YoYoLiteInputImage:
         p = _resolve_input_file(image)
         if not p.is_file():
             raise FileNotFoundError(f"YoYoLiteInputImage「{name}」找不到图片文件：{p}")
-        with Image.open(p) as img:
-            img = ImageOps.exif_transpose(img)
+        with Image.open(p) as raw_img:
+            img = ImageOps.exif_transpose(raw_img)
+            if img.mode == "P" and "transparency" in img.info:
+                img = img.convert("RGBA")
+            if img.mode == "I" or img.mode.startswith("I;"):
+                img = img.point(lambda i: i * (1 / 255))
             rgb = img.convert("RGB")
             arr = np.array(rgb).astype(np.float32) / 255.0
             tensor = torch.from_numpy(arr)[None,]
@@ -104,20 +125,25 @@ class YoYoLiteInputText:
     RETURN_NAMES = ("STRING",)
     FUNCTION = "run"
 
+    DESCRIPTION = "YoYo 画布文本输入标记节点（支持提示词/反向提示词/普通文本角色）"
+
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
         return {
             "required": {
                 "name": ("STRING", {"default": "提示词", "multiline": False}),
-                "text": ("STRING", {"default": "", "multiline": True}),
-            }
+                "text": ("STRING", {"default": "", "multiline": True, "dynamicPrompts": False}),
+            },
+            "optional": {
+                "role": (["prompt", "negative", "text"], {"default": "prompt"}),
+            },
         }
 
     @classmethod
-    def IS_CHANGED(cls, name: str, text: str) -> str:
-        return hashlib.sha256(f"{name}:{text}".encode("utf-8")).hexdigest()
+    def IS_CHANGED(cls, name: str, text: str, role: str = "prompt") -> str:
+        return hashlib.sha256(f"{name}:{role}:{text}".encode("utf-8")).hexdigest()
 
-    def run(self, name: str, text: str) -> tuple[str]:
+    def run(self, name: str, text: str, role: str = "prompt") -> tuple[str]:
         return (text,)
 
 
@@ -126,13 +152,23 @@ class YoYoLiteInputNumber:
     RETURN_TYPES = ("FLOAT", "INT")
     RETURN_NAMES = ("FLOAT", "INT")
     FUNCTION = "run"
+    DESCRIPTION = "YoYo 画布数值输入标记节点（同时输出 FLOAT 与四舍五入 INT）"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
         return {
             "required": {
                 "name": ("STRING", {"default": "数值", "multiline": False}),
-                "value": ("FLOAT", {"default": 1.0, "min": -1e9, "max": 1e9, "step": 0.01}),
+                "value": (
+                    "FLOAT",
+                    {
+                        "default": 1.0,
+                        "min": -1e15,
+                        "max": 1e15,
+                        "step": 0.01,
+                        "control_after_generate": True,
+                    },
+                ),
             }
         }
 
@@ -149,6 +185,7 @@ class YoYoLiteInputMedia:
     RETURN_TYPES = ("STRING",)
     RETURN_NAMES = ("STRING",)
     FUNCTION = "run"
+    DESCRIPTION = "YoYo 画布媒体路径输入标记节点（支持视频/音频绝对路径或 input 相对路径）"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
@@ -159,16 +196,30 @@ class YoYoLiteInputMedia:
             }
         }
 
+    @staticmethod
+    def _resolve_media_path(path: str) -> Path | None:
+        raw = str(path or "").strip()
+        if not raw:
+            return None
+        p = Path(raw)
+        if p.is_file():
+            return p
+        rel = _resolve_input_file(raw)
+        if rel.is_file():
+            return rel
+        return None
+
     @classmethod
     def IS_CHANGED(cls, name: str, path: str) -> str:
-        p = Path(path)
-        if path and p.is_file():
+        p = cls._resolve_media_path(path)
+        if p is not None:
             st = p.stat()
             return hashlib.sha256(f"{name}:{p}:{st.st_mtime_ns}:{st.st_size}".encode()).hexdigest()
         return hashlib.sha256(f"{name}:{path}".encode("utf-8")).hexdigest()
 
     def run(self, name: str, path: str) -> tuple[str]:
-        return (path,)
+        resolved = self._resolve_media_path(path)
+        return (str(resolved.resolve()) if resolved is not None else path,)
 
 
 class YoYoLiteOutput:
@@ -176,6 +227,8 @@ class YoYoLiteOutput:
     RETURN_TYPES = ()
     FUNCTION = "emit"
     OUTPUT_NODE = True
+
+    DESCRIPTION = "YoYo 画布输出标记节点（同时兼容画布回传与 ComfyUI 原生预览）"
 
     @classmethod
     def INPUT_TYPES(cls) -> dict[str, Any]:
@@ -198,12 +251,20 @@ class YoYoLiteOutput:
         text: str | None = None,
     ) -> dict[str, Any]:
         items: list[dict[str, Any]] = []
+        ui_images: list[dict[str, str]] = []
+        ui_texts: list[str] = []
         out_dir = _get_output_dir() / "yoyo_canvas_lite"
         out_dir.mkdir(parents=True, exist_ok=True)
 
         if images is not None:
             for idx, img_tensor in enumerate(images):
-                arr = img_tensor.cpu().numpy() if hasattr(img_tensor, "cpu") else np.asarray(img_tensor)
+                if hasattr(img_tensor, "detach"):
+                    arr = img_tensor.detach().cpu().float().numpy()
+                elif hasattr(img_tensor, "cpu"):
+                    arr = img_tensor.cpu().numpy()
+                else:
+                    arr = np.asarray(img_tensor)
+                arr = np.nan_to_num(arr, nan=0.0, posinf=1.0, neginf=0.0)
                 arr = np.clip(arr * 255.0, 0, 255).astype(np.uint8)
                 if arr.ndim == 3 and arr.shape[2] == 1:
                     arr = arr[:, :, 0]
@@ -211,13 +272,14 @@ class YoYoLiteOutput:
                 target = out_dir / fname
                 Image.fromarray(arr).save(target, format="PNG")
                 items.append({"name": name, "kind": "image", "path": str(target.resolve())})
+                ui_images.append({"filename": fname, "subfolder": "yoyo_canvas_lite", "type": "output"})
 
         if file_path and str(file_path).strip():
             fp = str(file_path).strip()
             ext = Path(fp).suffix.lower()
             kind = (
                 "video"
-                if ext in (".mp4", ".webm", ".mov", ".mkv")
+                if ext in (".mp4", ".webm", ".mov", ".mkv", ".avi")
                 else "audio"
                 if ext in (".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac")
                 else "image"
@@ -226,8 +288,14 @@ class YoYoLiteOutput:
 
         if text is not None and str(text) != "":
             items.append({"name": name, "kind": "text", "text": str(text)})
+            ui_texts.append(str(text))
 
-        return {"ui": {"yoyo": items}}
+        ui_payload: dict[str, Any] = {"yoyo": items}
+        if ui_images:
+            ui_payload["images"] = ui_images
+        if ui_texts:
+            ui_payload["text"] = ui_texts
+        return {"ui": ui_payload}
 
 
 NODE_CLASS_MAPPINGS = {

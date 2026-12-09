@@ -1016,6 +1016,53 @@ class TestWorkflowsP3(unittest.TestCase):
         self.assertEqual(deleted, [True])
         self.assertEqual(interrupted, [True])
 
+    def test_lite_markers_reuse_defaults_and_output_preview(self) -> None:
+        from yoyo.workflow_compiler import analyze_workflow
+        from yoyo.workflows import _extract_history_outputs, prepare_workflow_execution
+
+        # 1. Duplicate default marker names are auto-deduped in analyze_workflow, with defaults & roles
+        dup_lite = {
+            "1": {"class_type": "YoYoLiteInputText", "inputs": {"name": "提示词", "text": "a cat"}},
+            "2": {"class_type": "YoYoLiteInputText", "inputs": {"name": "提示词", "text": "bad", "role": "negative"}},
+            "3": {"class_type": "YoYoLiteInputNumber", "inputs": {"name": "数值", "value": 20}},
+            "4": {"class_type": "YoYoLiteOutput", "inputs": {"name": "输出"}},
+            "5": {"class_type": "YoYoLiteOutput", "inputs": {"name": "输出"}},
+        }
+        analyzed = analyze_workflow(dup_lite, object_info={})
+        self.assertEqual([p["name"] for p in analyzed["ports"]], ["提示词", "提示词 2", "数值"])
+        self.assertEqual([p["role"] for p in analyzed["ports"]], ["prompt", "negative", "number"])
+        self.assertEqual(analyzed["ports"][0]["defaultValue"], "a cat")
+        self.assertEqual([o["name"] for o in analyzed["outputs"]], ["输出", "输出 2"])
+
+        # 2. prepare_workflow_execution falls back to defaultValue & records effective_prompt
+        wf = {
+            "api": dup_lite,
+            "ports": analyzed["ports"],
+            "outputs": analyzed["outputs"],
+        }
+        api_graph, eff_prompt = prepare_workflow_execution(wf, "node-1", {}, {}, {})
+        self.assertEqual(api_graph["1"]["inputs"]["text"], "a cat")
+        self.assertEqual(api_graph["3"]["inputs"]["value"], 20)
+        self.assertEqual(eff_prompt, "a cat")
+
+        # 3. YoYoLiteInputImage VALIDATE_INPUTS + P-mode transparency + YoYoLiteOutput dual UI without duplication
+        p_img = Path(self._tmp.name) / "palette_alpha.png"
+        rgba = Image.new("RGBA", (8, 8), (255, 0, 0, 0))
+        rgba.convert("P").save(p_img)
+        self.assertEqual(yoyo_nodes.YoYoLiteInputImage.VALIDATE_INPUTS("图", str(p_img)), True)
+        self.assertNotEqual(yoyo_nodes.YoYoLiteInputImage.VALIDATE_INPUTS("图", "nonexistent_xyz.png"), True)
+        _t, mask = yoyo_nodes.YoYoLiteInputImage().load("图", str(p_img))
+        self.assertEqual(float(mask.max()), 1.0)
+
+        out_res = yoyo_nodes.YoYoLiteOutput().emit("成图", images=np.zeros((1, 8, 8, 3), dtype=np.float32), text="ok")
+        self.assertIn("images", out_res["ui"])
+        self.assertEqual(out_res["ui"]["text"], ["ok"])
+        extracted = _extract_history_outputs({"4": out_res["ui"]}, {"4": {"name": "成图"}}, None)
+        self.assertEqual(len(extracted), 2)
+        for item in out_res["ui"]["yoyo"]:
+            if item.get("path"):
+                Path(item["path"]).unlink(missing_ok=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -322,6 +322,7 @@ const runTool = useCallback(
               : "extract";
     beginRunFeedback(node.id, runKey);
     setGenBusyId(node.id);
+    let keepWorking = false;
     try {
       await flushSave();
       const res = await api.runToolNode({
@@ -338,6 +339,7 @@ const runTool = useCallback(
         settleRunFeedback(node.id, "done");
         void queryClient.invalidateQueries({ queryKey: ["assets"] });
       } else if (res.status === "working") {
+        keepWorking = true;
         showToast("已提交后台处理，完成后结果会自动上板");
       } else {
         showToast(`工具运行失败：${res.error ?? "未知原因"}`);
@@ -347,14 +349,17 @@ const runTool = useCallback(
       showToast("工具运行请求失败，请稍后重试");
       settleRunFeedback(node.id, "failed");
     } finally {
-      if (!runFeedbackRef.current[node.id]?.activeKey) {
+      if (!keepWorking) {
         inFlightRunsRef.current.delete(node.id);
+        if (runFeedbackRef.current[node.id]?.activeKey) {
+          clearRunFeedback(node.id);
+        }
       }
       setGenBusyId(null);
       void refreshGraphFromServer();
     }
   },
-  [beginRunFeedback, flushSave, queryClient, refreshGraphFromServer, settleRunFeedback, showToast],
+  [beginRunFeedback, clearRunFeedback, flushSave, queryClient, refreshGraphFromServer, settleRunFeedback, showToast],
 );
 
 /** Clear local run-feedback and node running status immediately when a

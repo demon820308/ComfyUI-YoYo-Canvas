@@ -520,9 +520,12 @@ def prepare_workflow_execution(
             elif has_direct_val:
                 text_val = str(direct_val)
             elif is_legacy_marker:
-                if pname not in values:
+                if pname in values:
+                    text_val = str(values.get(pname) or "")
+                elif port.get("defaultValue") is not None:
+                    text_val = str(port.get("defaultValue") or "")
+                else:
                     raise ValueError(f"端口「{pname}」未连接且未填写文本")
-                text_val = str(values.get(pname) or "")
             else:
                 text_val = str(port.get("defaultValue") or "")
 
@@ -568,7 +571,7 @@ def prepare_workflow_execution(
             elif has_direct_val:
                 raw_v = direct_val
             elif is_legacy_marker:
-                raw_v = values.get(pname)
+                raw_v = values.get(pname) if pname in values else port.get("defaultValue")
                 if raw_v is None or raw_v == "":
                     raise ValueError(f"端口「{pname}」未连接且未填写数值")
             else:
@@ -695,8 +698,10 @@ def _extract_history_outputs(
         is_enabled = True if enabled_output_ids is None else (str(nid) in enabled_output_ids)
 
         node_items: list[dict[str, Any]] = []
+        has_yoyo_items = False
         # 1. Legacy YoYoOutput items
-        if isinstance(out_val.get("yoyo"), list):
+        if isinstance(out_val.get("yoyo"), list) and out_val["yoyo"]:
+            has_yoyo_items = True
             for item in out_val["yoyo"]:
                 if isinstance(item, dict):
                     copied = dict(item)
@@ -709,41 +714,42 @@ def _extract_history_outputs(
                             continue
                     node_items.append(copied)
 
-        # 2. Standard images / gifs (VHS_VideoCombine) / videos (SaveVideo -> images)
-        for field_key in ("images", "gifs", "videos"):
-            entries = out_val.get(field_key)
-            if not isinstance(entries, list):
-                continue
-            for item in entries:
-                if not isinstance(item, dict) or not item.get("filename"):
+        if not has_yoyo_items:
+            # 2. Standard images / gifs (VHS_VideoCombine) / videos (SaveVideo -> images)
+            for field_key in ("images", "gifs", "videos"):
+                entries = out_val.get(field_key)
+                if not isinstance(entries, list):
                     continue
-                fname = str(item["filename"])
-                sub = str(item.get("subfolder") or "")
-                ftype = str(item.get("type") or "output")
-                resolved = _safe_comfy_asset_path(ftype, fname, sub)
-                if not resolved and isinstance(item.get("fullpath"), str):
-                    fp = Path(item["fullpath"])
-                    if fp.is_file() and (_is_within_dir(_get_comfy_dir("output"), fp) or _is_within_dir(_get_comfy_dir("temp"), fp)):
-                        resolved = fp.resolve()
-                if not resolved:
-                    continue
-                kind = _infer_media_kind_from_path(resolved, "video" if field_key == "gifs" and "video" in str(item.get("format", "")) else "image")
-                node_items.append({"name": out_name, "kind": kind, "path": str(resolved)})
+                for item in entries:
+                    if not isinstance(item, dict) or not item.get("filename"):
+                        continue
+                    fname = str(item["filename"])
+                    sub = str(item.get("subfolder") or "")
+                    ftype = str(item.get("type") or "output")
+                    resolved = _safe_comfy_asset_path(ftype, fname, sub)
+                    if not resolved and isinstance(item.get("fullpath"), str):
+                        fp = Path(item["fullpath"])
+                        if fp.is_file() and (_is_within_dir(_get_comfy_dir("output"), fp) or _is_within_dir(_get_comfy_dir("temp"), fp)):
+                            resolved = fp.resolve()
+                    if not resolved:
+                        continue
+                    kind = _infer_media_kind_from_path(resolved, "video" if field_key == "gifs" and "video" in str(item.get("format", "")) else "image")
+                    node_items.append({"name": out_name, "kind": kind, "path": str(resolved)})
 
-        # 3. Audio outputs (SaveAudio / SaveAudioMP3 / PreviewAudio)
-        if isinstance(out_val.get("audio"), list):
-            for item in out_val["audio"]:
-                if not isinstance(item, dict) or not item.get("filename"):
-                    continue
-                resolved = _safe_comfy_asset_path(str(item.get("type") or "output"), str(item["filename"]), str(item.get("subfolder") or ""))
-                if resolved:
-                    node_items.append({"name": out_name, "kind": "audio", "path": str(resolved)})
+            # 3. Audio outputs (SaveAudio / SaveAudioMP3 / PreviewAudio)
+            if isinstance(out_val.get("audio"), list):
+                for item in out_val["audio"]:
+                    if not isinstance(item, dict) or not item.get("filename"):
+                        continue
+                    resolved = _safe_comfy_asset_path(str(item.get("type") or "output"), str(item["filename"]), str(item.get("subfolder") or ""))
+                    if resolved:
+                        node_items.append({"name": out_name, "kind": "audio", "path": str(resolved)})
 
-        # 4. Text outputs (PreviewAny / easy showAnything)
-        if isinstance(out_val.get("text"), list):
-            for t in out_val["text"]:
-                if isinstance(t, str) and t.strip():
-                    node_items.append({"name": out_name or "文本输出", "kind": "text", "text": t})
+            # 4. Text outputs (PreviewAny / easy showAnything)
+            if isinstance(out_val.get("text"), list):
+                for t in out_val["text"]:
+                    if isinstance(t, str) and t.strip():
+                        node_items.append({"name": out_name or "文本输出", "kind": "text", "text": t})
 
         all_items.extend(node_items)
         if is_enabled:

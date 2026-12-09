@@ -125,7 +125,7 @@ async def run_workflow_node(args: dict[str, Any]) -> dict[str, Any]:
             frames = extract_frames(
                 vpath,
                 relay_dir,
-                f"relay-{uid[:8]}",
+                f"relay-{uid[:8]}-{now_ms()}",
                 mode="last",
                 last_offset_sec=last_offset_sec,
             )

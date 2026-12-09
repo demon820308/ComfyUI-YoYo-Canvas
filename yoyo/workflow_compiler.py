@@ -1215,26 +1215,55 @@ def analyze_workflow(
         for n in api_prompt.values()
     )
     if has_yoyo_markers:
-        from .workflows import parse_workflow_ports
+        from .workflows import OUTPUT_MARKER_CLASSES, PORT_KIND_BY_CLASS
 
-        marker_ports, marker_outputs = parse_workflow_ports(api_prompt)
-        for p in marker_ports:
-            p_copy = dict(p)
-            p_copy.setdefault("key", p["name"])
-            p_copy.setdefault("role", p["kind"])
-            p_copy.setdefault("targets", [{"nodeId": p["nodeId"], "input": "image" if p["kind"] == "image" else "path" if p["kind"] == "media" else "text" if p["kind"] == "text" else "value"}])
-            ports.append(p_copy)
-        for o in marker_outputs:
-            outputs.append(
-                {
-                    "nodeId": str(o["nodeId"]),
-                    "name": o["name"],
-                    "classType": str(o.get("classType") or "YoYoLiteOutput"),
-                    "kind": "any",
-                    "isSaveNode": True,
-                    "defaultEnabled": True,
+        used_out_names: set[str] = set()
+        for node_id in sorted(api_prompt.keys(), key=lambda x: (len(str(x)), str(x))):
+            node = api_prompt.get(node_id)
+            if not isinstance(node, dict):
+                continue
+            ctype = str(node.get("class_type") or "")
+            inputs = node.get("inputs") if isinstance(node.get("inputs"), dict) else {}
+            if ctype in PORT_KIND_BY_CLASS:
+                pkind = PORT_KIND_BY_CLASS[ctype]
+                default_label = "参考图" if pkind == "image" else "媒体文件" if pkind == "media" else "提示词" if pkind == "text" else "数值"
+                raw_name = str(inputs.get("name") or default_label).strip() or default_label
+                pname = _make_unique_name(raw_name, used_names)
+                tkey = "image" if pkind == "image" else "path" if pkind == "media" else "text" if pkind == "text" else "value"
+                if pkind == "text":
+                    raw_role = str(inputs.get("role") or "").strip().lower()
+                    if raw_role in ("prompt", "negative", "text"):
+                        prole = raw_role
+                    elif any(tok in raw_name.lower() for tok in ("负", "反向", "neg")):
+                        prole = "negative"
+                    else:
+                        prole = "prompt"
+                else:
+                    prole = pkind
+                port_entry: dict[str, Any] = {
+                    "name": pname,
+                    "key": pname,
+                    "kind": pkind,
+                    "role": prole,
+                    "nodeId": str(node_id),
+                    "targets": [{"nodeId": str(node_id), "input": tkey}],
                 }
-            )
+                if tkey in inputs and inputs[tkey] is not None and inputs[tkey] != "":
+                    port_entry["defaultValue"] = inputs[tkey]
+                ports.append(port_entry)
+            elif ctype in OUTPUT_MARKER_CLASSES:
+                raw_name = str(inputs.get("name") or "输出").strip() or "输出"
+                oname = _make_unique_name(raw_name, used_out_names)
+                outputs.append(
+                    {
+                        "nodeId": str(node_id),
+                        "name": oname,
+                        "classType": ctype or "YoYoLiteOutput",
+                        "kind": "any",
+                        "isSaveNode": True,
+                        "defaultEnabled": True,
+                    }
+                )
         return {
             "api": api_prompt,
             "ports": ports,
